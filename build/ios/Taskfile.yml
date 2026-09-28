@@ -278,12 +278,15 @@ tasks:
     sources:
       - build/config.yml
       - build/appicon.png
+      - build/ios/icon.png
+      - scripts/generate-ios-icons.py
     generates:
       - build/ios/xcode/main/main.m
       - build/ios/xcode/main/Assets.xcassets/**/*
       - build/ios/xcode/project.pbxproj
     cmds:
       - wails3 ios xcode:gen -outdir build/ios/xcode -config build/config.yml
+      - python3 scripts/generate-ios-icons.py
 
   run:
     summary: Run the application in iOS Simulator
