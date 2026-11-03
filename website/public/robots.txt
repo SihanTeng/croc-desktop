@@ -1,2 +1,4 @@
 User-agent: *
 Allow: /
+
+Sitemap: https://croc-desktop.brighteng.org/sitemap.xml
