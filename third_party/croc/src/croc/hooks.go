@@ -180,10 +180,10 @@ func (c *Client) textReceiveName() (string, error) {
 	return path.Base(name), nil
 }
 
-// ReceiveInstructions returns what croc send prints for the recipient: the CLI
-// flags to put before the code, and the web receive link ("" for DERP-only
-// transfers). Call after the options are final.
-func (c *Client) ReceiveInstructions() (flags, webURL string) {
+// ReceiveInstructions returns what croc send prints for the recipient: the
+// receive command and the web receive link ("" for DERP-only transfers).
+// Call after the options are final.
+func (c *Client) ReceiveInstructions() (command, webURL string) {
 	b := &strings.Builder{}
 	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
 		b.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
@@ -204,5 +204,5 @@ func (c *Client) ReceiveInstructions() (flags, webURL string) {
 			webURL += "&pake=pq"
 		}
 	}
-	return b.String(), webURL
+	return "croc " + b.String() + shellQuote(c.Options.SharedSecret), webURL
 }

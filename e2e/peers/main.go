@@ -18,6 +18,7 @@ import (
 
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/tcp"
 )
 
@@ -52,7 +53,8 @@ func baseOptions(isSender bool, relay, pass string) croc.Options {
 		RelayAddress6:    models.DEFAULT_RELAY6,
 		RelayPorts:       []string{"9009", "9010", "9011", "9012"},
 		RelayPassword:    models.DEFAULT_PASSPHRASE,
-		Curve:            "p256",
+		PAKE:             pakekey.ModeAuto,
+		Curve:            pakekey.DefaultCurve,
 		HashAlgorithm:    "xxhash",
 		NoPrompt:         true,
 		DisableClipboard: true,

@@ -1584,3 +1584,50 @@ input[type="checkbox"] {
     min-height: 2.75rem;
   }
 }
+
+/* ---------- croc 11.7 parity: share command, SAS words, stored uploads ---------- */
+
+.code-command,
+.code-link {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-graphite-3);
+  user-select: text;
+  text-align: center;
+  max-width: 100%;
+}
+
+.code-link {
+  color: var(--color-accent);
+}
+
+.sas-words {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-md);
+  margin: var(--space-sm) 0 var(--space-md);
+}
+
+.sas-words code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+.stored-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.stored-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.custom-code-input {
+  font-family: var(--font-mono);
+}

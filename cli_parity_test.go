@@ -176,6 +176,15 @@ func TestShareInfoMatchesCLI(t *testing.T) {
 	if !strings.HasPrefix(info.WebURL, "https://getcroc.com/?code="+code) || !strings.Contains(info.WebURL, "relay=127.0.0.1") {
 		t.Errorf("web link = %q", info.WebURL)
 	}
+	// custom codes are quoted for the shell like the CLI prints them
+	sender2, _ := newTestApp()
+	if _, err := sender2.StartSendWithCode([]string{src}, "it's my code"); err != nil {
+		t.Fatal(err)
+	}
+	defer sender2.CancelTransfer()
+	if got := sender2.GetShareInfo().Command; !strings.HasSuffix(got, ` 'it'\''s my code'`) {
+		t.Errorf("quoted command = %q", got)
+	}
 	// the link is accepted by the receive box as is
 	if got, err := normalizeCodeInput(info.WebURL); err != nil || got != info.WebURL {
 		t.Errorf("normalize(link) = %q, %v", got, err)

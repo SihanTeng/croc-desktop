@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { App as Backend, HistoryItem, formatBytes, onEvent } from "../api";
+import { App as Backend, HistoryItem, StoreReceipt, formatBytes, onEvent } from "../api";
 import { FileRow } from "../components/FileRow";
+import { formatExpiry } from "../components/CodeDisplay";
 import { useT } from "../i18n";
 
 // file names rendered per entry before collapsing into "…and N more"
@@ -36,6 +37,7 @@ export default function HistoryView() {
 
   return (
     <div className="view">
+      <StoredUploads />
       <div className="history-head">
         <h2 className="view-title">{t("history.title")}</h2>
         {items && items.length > 0 && (
@@ -102,5 +104,68 @@ function HistoryRow({ item }: { item: HistoryItem }) {
         <p className="hint break-all">{t("receive.savedTo", { dir: item.dir })}</p>
       )}
     </li>
+  );
+}
+
+// StoredUploads lists this machine's stored uploads that can still be revoked.
+// Receipts are shared with the croc CLI, so uploads from either appear here.
+function StoredUploads() {
+  const t = useT();
+  const [items, setItems] = useState<StoreReceipt[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    Backend.GetStoredTransfers()
+      .then((r) => setItems(r ?? []))
+      .catch(() => setItems([]));
+  }, []);
+
+  useEffect(() => {
+    load();
+    const offs = [onEvent("transfer:stored", load), onEvent("transfer:done", load)];
+    return () => offs.forEach((off) => off());
+  }, [load]);
+
+  const revoke = async (id: string) => {
+    setError(null);
+    setBusy(id);
+    try {
+      await Backend.RevokeStoredTransfer(id);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (items.length === 0) return null;
+  return (
+    <section className="settings-section" aria-labelledby="stored-uploads">
+      <h3 id="stored-uploads" className="settings-section-title">
+        {t("stored.listTitle")}
+      </h3>
+      <ul className="history-list">
+        {items.map((r) => (
+          <li key={r.id} className="stored-row">
+            <span className="stored-meta">
+              <code>{r.id.slice(0, 12)}</code>
+              <span className="hint">
+                {r.origin} · {t("stored.expires", { date: formatExpiry(r.expiresAt) })}
+              </span>
+            </span>
+            <button
+              className="btn btn-ghost btn-sm"
+              disabled={busy === r.id}
+              onClick={() => revoke(r.id)}
+            >
+              {t("stored.revoke")}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="error-text">{error}</p>}
+    </section>
   );
 }

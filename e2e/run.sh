@@ -34,7 +34,7 @@ else
   # settings file name matches settings.go (croc-desktop.json); the load
   # path still accepts legacy croc-gui.json for upgraded installs
   cat > "$SANDBOX/config/croc-desktop.json" <<JSON
-{"relayAddress":"127.0.0.1:$RELAY_BASE","relayPassword":"pass123","disableLocal":true,"curve":"p256","hashAlgorithm":"xxhash"}
+{"relayAddress":"127.0.0.1:$RELAY_BASE","relayPassword":"pass123","disableLocal":true,"hashAlgorithm":"xxhash"}
 JSON
   (cd .. && go build -o "$SANDBOX/peers" ./e2e/peers)
   "$SANDBOX/peers" relay "$RELAY_BASE" &

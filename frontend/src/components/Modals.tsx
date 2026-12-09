@@ -1,4 +1,4 @@
-import { AcceptPayload, OverwritePayload, formatBytes } from "../api";
+import { AcceptPayload, ConfirmPayload, OverwritePayload, SASPayload, formatBytes } from "../api";
 import { Modal } from "./Modal";
 import { FileTypeIcon } from "./FileRow";
 import { useT } from "../i18n";
@@ -83,6 +83,70 @@ export function OverwriteModal({
           {t("modal.percentPresent", { pct: payload.resumePct.toFixed(1) })}
         </p>
       )}
+    </Modal>
+  );
+}
+
+// croc --confirm: both people read their words to each other over a trusted
+// channel; any mismatch means someone else is in the middle.
+export function SASModal({
+  payload,
+  onRespond,
+}: {
+  payload: SASPayload;
+  onRespond: (match: boolean) => void;
+}) {
+  const t = useT();
+  return (
+    <Modal
+      title={t("modal.sasTitle")}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={() => onRespond(false)}>
+            {t("modal.sasMismatch")}
+          </button>
+          <button className="btn btn-primary" onClick={() => onRespond(true)}>
+            {t("modal.sasMatch")}
+          </button>
+        </>
+      }
+    >
+      <p className="sas-words">
+        <code>{payload.words[0]}</code> <code>{payload.words[1]}</code>
+      </p>
+      <p className="modal-sub">{t("modal.sasHint")}</p>
+    </Modal>
+  );
+}
+
+// croc --ask: the sender approves the machine that entered the code.
+export function ConfirmSendModal({
+  payload,
+  onRespond,
+}: {
+  payload: ConfirmPayload;
+  onRespond: (send: boolean) => void;
+}) {
+  const t = useT();
+  return (
+    <Modal
+      title={t("modal.askTitle")}
+      footer={
+        <>
+          <button className="btn btn-ghost" onClick={() => onRespond(false)}>
+            {t("modal.decline")}
+          </button>
+          <button className="btn btn-primary" onClick={() => onRespond(true)}>
+            {t("modal.askSend")}
+          </button>
+        </>
+      }
+    >
+      <p className="modal-sub">
+        {t("modal.askRecipient")}{" "}
+        <code className="break-all">{payload.machineId || t("modal.unknown")}</code>
+      </p>
+      <p className="modal-sub">{t("modal.askHint")}</p>
     </Modal>
   );
 }

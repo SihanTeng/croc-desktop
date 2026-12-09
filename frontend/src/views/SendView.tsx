@@ -3,7 +3,7 @@ import { App as Backend, onEvent } from "../api";
 import { TransferModel } from "../useTransfer";
 import { useT } from "../i18n";
 import DropZone from "../components/DropZone";
-import CodeDisplay from "../components/CodeDisplay";
+import CodeDisplay, { StoredDisplay } from "../components/CodeDisplay";
 import ProgressBar from "../components/ProgressBar";
 import { FileRow } from "../components/FileRow";
 
@@ -14,6 +14,10 @@ function errMsg(e: unknown): string {
 
 export default function SendView({ transfer }: { transfer: TransferModel }) {
   const [mode, setMode] = useState<"files" | "text">("files");
+  // stored: upload an encrypted copy for later download (croc send --store)
+  const [stored, setStored] = useState(false);
+  const [sentStored, setSentStored] = useState(false);
+  const [customCode, setCustomCode] = useState("");
   const [paths, setPaths] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [startError, setStartError] = useState<string | null>(null);
@@ -51,13 +55,30 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
     };
   }, [paths]);
 
+  const storing = mode === "files" && stored;
+  const code = customCode.trim();
+  const codeTooShort = !storing && code !== "" && code.length < 6;
+
   const start = async () => {
     setStartError(null);
     setStarting(true);
     try {
-      const code =
-        mode === "files" ? await Backend.StartSend(paths) : await Backend.StartSendText(text);
-      transfer.begin("send", code);
+      if (storing) {
+        await Backend.StartStoredSend(paths);
+        setSentStored(true);
+        transfer.begin("send", "");
+        return;
+      }
+      setSentStored(false);
+      const started =
+        mode === "files"
+          ? await Backend.StartSendWithCode(paths, code)
+          : await Backend.StartSendTextWithCode(text, code);
+      transfer.begin("send", started);
+      // the share event usually arrives first; fetch it if it did not
+      Backend.GetShareInfo()
+        .then((info) => info && info.code === started && transfer.setShare(info))
+        .catch(() => {});
     } catch (e) {
       setStartError(errMsg(e));
     } finally {
@@ -76,8 +97,18 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
     return (
       <div className="view">
         <h2 className="view-title">{t("send.title")}</h2>
-        <CodeDisplay code={transfer.code} />
-        <StatusCard transfer={transfer} onCancel={() => Backend.CancelTransfer()} />
+        {sentStored ? (
+          transfer.stored && <StoredDisplay stored={transfer.stored} />
+        ) : (
+          <CodeDisplay code={transfer.code} share={transfer.share} />
+        )}
+        <StatusCard
+          transfer={transfer}
+          onCancel={() => Backend.CancelTransfer()}
+          doneContent={
+            sentStored ? <p className="status status-ok">{t("stored.uploaded")}</p> : undefined
+          }
+        />
         {(transfer.phase === "done" ||
           transfer.phase === "error" ||
           transfer.phase === "cancelled") && (
@@ -87,7 +118,13 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
             </button>
             {transfer.phase === "done" && (
               <button className="btn btn-ghost" disabled={starting} onClick={start}>
-                {t(mode === "files" ? "send.sendAgainFiles" : "send.sendAgainText")}
+                {t(
+                  sentStored
+                    ? "stored.uploadAgain"
+                    : mode === "files"
+                      ? "send.sendAgainFiles"
+                      : "send.sendAgainText"
+                )}
               </button>
             )}
           </div>
@@ -176,18 +213,45 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
         </>
       )}
 
+      {mode === "files" && (
+        <label className="check">
+          <input type="checkbox" checked={stored} onChange={(e) => setStored(e.target.checked)} />
+          <span>{t("stored.toggle")}</span>
+        </label>
+      )}
+      {storing ? (
+        <p className="hint">{t("stored.hint")}</p>
+      ) : (
+        <label className="field">
+          <span className="field-label">{t("send.customCode")}</span>
+          <input
+            className="input custom-code-input"
+            placeholder={t("send.customCodePlaceholder")}
+            value={customCode}
+            onChange={(e) => setCustomCode(e.target.value)}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </label>
+      )}
+      {codeTooShort && <p className="error-text">{t("send.codeTooShort")}</p>}
+
       {startError && <p className="error-text">{startError}</p>}
 
       <button
         className="btn btn-primary btn-lg"
-        disabled={starting || (mode === "files" ? paths.length === 0 : text.trim() === "")}
+        disabled={
+          starting || codeTooShort || (mode === "files" ? paths.length === 0 : text.trim() === "")
+        }
         onClick={start}
       >
         {starting
           ? t("send.starting")
-          : mode === "files"
-            ? t("send.sendFiles")
-            : t("send.sendText")}
+          : storing
+            ? t("stored.upload")
+            : mode === "files"
+              ? t("send.sendFiles")
+              : t("send.sendText")}
       </button>
     </div>
   );

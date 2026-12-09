@@ -256,8 +256,8 @@ func (a *App) startSend(paths []string, sendText, code string, cleanup func()) (
 	}
 	cr.SetHooks(a.tm.hooks())
 	a.tm.setClient(cr)
-	flags, webURL := cr.ReceiveInstructions()
-	a.tm.setShare(shareInfo{Code: opts.SharedSecret, Command: "croc " + flags + opts.SharedSecret, WebURL: webURL})
+	command, webURL := cr.ReceiveInstructions()
+	a.tm.setShare(shareInfo{Code: opts.SharedSecret, Command: command, WebURL: webURL})
 	if opts.SendingText {
 		a.logInfo("transfer", "sending text, code %s via %s", opts.SharedSecret, describeRoute(opts))
 	} else {

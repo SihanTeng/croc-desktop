@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { App as Backend, AppInfo, Settings } from "../api";
+import { App as Backend, AppInfo, PakeMode, Settings, TransportMode } from "../api";
 import { applyTheme } from "../theme";
 import { availableLanguages, setLanguage, useT } from "../i18n";
 
 const CURVES = ["p256", "p384", "p521", "siec", "ed25519"];
 const HASHES = ["xxhash", "imohash", "md5", "highway"];
+const PAKES: PakeMode[] = ["auto", "pq", "spake2"];
+const TRANSPORTS: TransportMode[] = ["auto", "relay", "derp"];
 
 // display names for the language select, keyed by locale file name
 const languageNames: Record<string, string> = {
@@ -34,9 +36,24 @@ export default function SettingsView() {
   if (!s) return <div className="view" />;
 
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-    setS({ ...s, [key]: value });
+    const next = { ...s, [key]: value };
+    // croc refuses --overwrite with --rename
+    if (key === "overwrite" && value) next.rename = false;
+    if (key === "rename" && value) next.overwrite = false;
+    setS(next);
     setSaved(false);
   };
+  const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
+  const check = (key: keyof Settings, label: string) => (
+    <label className="check" key={key}>
+      <input
+        type="checkbox"
+        checked={Boolean(s[key])}
+        onChange={(e) => update(key, e.target.checked as never)}
+      />
+      <span>{label}</span>
+    </label>
+  );
 
   const browseDir = async () => {
     const dir = await Backend.PickDirectory();
@@ -149,7 +166,7 @@ export default function SettingsView() {
               onChange={(e) => update("downloadDir", e.target.value)}
             />
             <button className="btn btn-ghost" onClick={browseDir}>
-              Browse…
+              {t("common.browse")}
             </button>
           </div>
         </label>
@@ -226,20 +243,6 @@ export default function SettingsView() {
           </select>
         </label>
         <label className="field">
-          <span className="field-label">{t("settings.curve")}</span>
-          <select
-            className="input"
-            value={s.curve}
-            onChange={(e) => update("curve", e.target.value)}
-          >
-            {CURVES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
           <span className="field-label">{t("settings.hash")}</span>
           <select
             className="input"
@@ -256,24 +259,163 @@ export default function SettingsView() {
       </div>
 
       <div className="checks">
-        {(
-          [
-            ["onlyLocal", t("settings.onlyLocal")],
-            ["disableLocal", t("settings.disableLocal")],
-            ["noCompress", t("settings.noCompress")],
-            ["overwrite", t("settings.overwrite")],
-            ["zipFolder", t("settings.zipFolder")],
-          ] as [keyof Settings, string][]
-        ).map(([key, label]) => (
-          <label className="check" key={key}>
-            <input
-              type="checkbox"
-              checked={Boolean(s[key])}
-              onChange={(e) => update(key, e.target.checked as never)}
-            />
-            <span>{label}</span>
-          </label>
-        ))}
+        {check("onlyLocal", t("settings.onlyLocal"))}
+        {check("disableLocal", t("settings.disableLocal"))}
+        {check("noCompress", t("settings.noCompress"))}
+        {check("overwrite", t("settings.overwrite"))}
+        {check("rename", t("settings.rename"))}
+        {check("zipFolder", t("settings.zipFolder"))}
+        {check("gitIgnore", t("settings.gitIgnore"))}
+        {check("letters", t("settings.letters"))}
+      </div>
+
+      <section className="settings-section" aria-labelledby="settings-security">
+        <h3 id="settings-security" className="settings-section-title">
+          {t("settings.securitySection")}
+        </h3>
+        <p className="hint settings-section-hint">{t("settings.securityHint")}</p>
+      </section>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">{t("settings.pake")}</span>
+          <select
+            className="input"
+            value={s.pake}
+            onChange={(e) => update("pake", e.target.value as PakeMode)}
+          >
+            {PAKES.map((p) => (
+              <option key={p} value={p}>
+                {t(`settings.pake.${p}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.curve")}</span>
+          <select
+            className="input"
+            value={s.curve}
+            disabled={s.pake !== "spake2"}
+            title={s.pake !== "spake2" ? t("settings.curveHint") : undefined}
+            onChange={(e) => update("curve", e.target.value)}
+          >
+            {CURVES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="checks">
+        {check("confirm", t("settings.confirm"))}
+        {check("ask", t("settings.ask"))}
+      </div>
+
+      <section className="settings-section" aria-labelledby="settings-network">
+        <h3 id="settings-network" className="settings-section-title">
+          {t("settings.networkSection")}
+        </h3>
+      </section>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">{t("settings.transport")}</span>
+          <select
+            className="input"
+            value={s.transport}
+            onChange={(e) => update("transport", e.target.value as TransportMode)}
+          >
+            {TRANSPORTS.map((m) => (
+              <option key={m} value={m}>
+                {t(`settings.transport.${m}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.multicast")}</span>
+          <input
+            className="input"
+            value={s.multicast}
+            onChange={(e) => update("multicast", e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.relayPort")}</span>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            max={65535}
+            value={s.relayPort || ""}
+            onChange={(e) => update("relayPort", num(e.target.value))}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.relayTransfers")}</span>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            max={64}
+            value={s.relayTransfers || ""}
+            onChange={(e) => update("relayTransfers", num(e.target.value))}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.excludeFile")}</span>
+          <input
+            className="input"
+            placeholder={t("settings.excludeFilePlaceholder")}
+            value={s.excludeFile}
+            onChange={(e) => update("excludeFile", e.target.value)}
+          />
+        </label>
+      </div>
+      <div className="checks">{check("noMultiplexing", t("settings.noMultiplexing"))}</div>
+
+      <section className="settings-section" aria-labelledby="settings-web">
+        <h3 id="settings-web" className="settings-section-title">
+          {t("settings.webSection")}
+        </h3>
+        <p className="hint settings-section-hint">{t("settings.webHint")}</p>
+      </section>
+      <div className="grid-2">
+        <label className="field">
+          <span className="field-label">{t("settings.webUrl")}</span>
+          <input
+            className="input"
+            value={s.webUrl}
+            onChange={(e) => update("webUrl", e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.storeUrl")}</span>
+          <input
+            className="input"
+            value={s.storeUrl}
+            onChange={(e) => update("storeUrl", e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.storeDownloads")}</span>
+          <input
+            className="input"
+            type="number"
+            min={1}
+            value={s.storeDownloads || ""}
+            onChange={(e) => update("storeDownloads", num(e.target.value))}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">{t("settings.storeExpiration")}</span>
+          <input
+            className="input"
+            placeholder={t("settings.storeExpirationPlaceholder")}
+            value={s.storeExpiration}
+            onChange={(e) => update("storeExpiration", e.target.value)}
+          />
+        </label>
       </div>
 
       {error && <p className="error-text">{error}</p>}

@@ -9,7 +9,7 @@ import HistoryView from "./views/HistoryView";
 import LogsView from "./views/LogsView";
 import RelayView from "./views/RelayView";
 import SettingsView from "./views/SettingsView";
-import { AcceptModal, OverwriteModal } from "./components/Modals";
+import { AcceptModal, ConfirmSendModal, OverwriteModal, SASModal } from "./components/Modals";
 import Logo from "./components/Logo";
 
 type Tab = "send" | "receive" | "history" | "logs" | "relay" | "settings";
@@ -216,6 +216,24 @@ export default function App() {
           onRespond={(ok) => {
             Backend.RespondOverwrite(ok);
             transfer.clearOverwrite();
+          }}
+        />
+      )}
+      {transfer.sas && (
+        <SASModal
+          payload={transfer.sas}
+          onRespond={(ok) => {
+            Backend.RespondSAS(ok);
+            transfer.clearSas();
+          }}
+        />
+      )}
+      {transfer.confirm && (
+        <ConfirmSendModal
+          payload={transfer.confirm}
+          onRespond={(ok) => {
+            Backend.RespondConfirm(ok);
+            transfer.clearConfirm();
           }}
         />
       )}

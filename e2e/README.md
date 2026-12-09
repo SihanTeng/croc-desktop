@@ -28,6 +28,6 @@ the global teardown.
 ## Layout
 
 - `peers/` — Go test peers: `send`, `recv` (auto-accept), `relay`
-- `*.spec.js` — playwright suites (send text, receive file, decline, Esc
-  cancel, history & logs)
+- `*.spec.js` — playwright suites (send text, custom code and stored mode,
+  receive file, decline, Esc cancel, history & logs)
 - `helpers.mjs` — page reset, peer spawning, fixtures, unique code phrases

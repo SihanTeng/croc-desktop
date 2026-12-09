@@ -12,11 +12,20 @@ type WailsApp = {
   GetDefaultDownloadDir(): Promise<string>;
   StartSend(paths: string[]): Promise<string>;
   StartSendText(text: string): Promise<string>;
+  StartSendWithCode(paths: string[], code: string): Promise<string>;
+  StartSendTextWithCode(text: string, code: string): Promise<string>;
+  StartStoredSend(paths: string[]): Promise<void>;
   StartReceive(code: string, outDir: string): Promise<void>;
+  GetShareInfo(): Promise<ShareInfo | null>;
+  GetStoredTransfers(): Promise<StoreReceipt[]>;
+  RevokeStoredTransfer(id: string): Promise<void>;
   NormalizeCode(input: string): Promise<string>;
   CancelTransfer(): Promise<void>;
   RespondAccept(accept: boolean): Promise<void>;
   RespondOverwrite(overwrite: boolean): Promise<void>;
+  RespondSAS(match: boolean): Promise<void>;
+  RespondConfirm(send: boolean): Promise<void>;
+  GetMachineID(): Promise<string>;
   GetQrPng(text: string): Promise<string>;
   GetFileDataURL(path: string): Promise<string>;
   GetHistory(): Promise<HistoryItem[]>;
@@ -44,19 +53,35 @@ const previewStub: Partial<WailsApp> = {
       relayAddress: "croc.schollz.com",
       relayAddress6: "croc6.schollz.com",
       relayPassword: "pass123",
-      curve: "p256",
+      relayPort: 9009,
+      relayTransfers: 4,
+      pake: "auto",
+      curve: "p384",
       hashAlgorithm: "xxhash",
+      transport: "auto",
       onlyLocal: false,
       disableLocal: false,
+      noMultiplexing: false,
+      multicast: "239.255.255.250",
       noCompress: false,
       overwrite: false,
+      rename: false,
+      confirm: false,
+      ask: false,
+      letters: false,
       downloadDir: "",
       socks5: "",
       httpProxy: "",
       zipFolder: false,
+      gitIgnore: false,
       exclude: "",
+      excludeFile: "",
       throttleUpload: "",
       ip: "",
+      webUrl: "https://getcroc.com",
+      storeUrl: "https://getcroc.com",
+      storeDownloads: 1,
+      storeExpiration: "1d",
       theme: "system",
       language: "system",
       savedCodes: [],
@@ -69,6 +94,8 @@ const previewStub: Partial<WailsApp> = {
       defaultRelay6: "croc6.schollz.com",
     }),
   GetDefaultDownloadDir: () => Promise.resolve(""),
+  GetStoredTransfers: () => Promise.resolve([]),
+  GetShareInfo: () => Promise.resolve(null),
   GetRelayState: () => Promise.resolve({ running: false }),
 };
 
@@ -196,23 +223,76 @@ export interface SavedCode {
   code: string;
 }
 
+/** croc --confirm: both people compare these two words. */
+export interface SASPayload {
+  words: [string, string];
+}
+
+/** croc --ask: approve sending to this recipient machine. */
+export interface ConfirmPayload {
+  machineId: string;
+}
+
+/** What croc send prints for the recipient. */
+export interface ShareInfo {
+  code: string;
+  command: string;
+  webUrl?: string;
+}
+
+/** A finished stored upload (croc send --store). */
+export interface StoredResult {
+  id: string;
+  browserUrl: string;
+  token: string;
+  expiresAt: string | Date;
+  downloads: number;
+}
+
+/** A revocable stored upload; receipts are shared with the croc CLI. */
+export interface StoreReceipt {
+  id: string;
+  origin: string;
+  expiresAt: string | Date;
+}
+
+export type PakeMode = "auto" | "pq" | "spake2";
+export type TransportMode = "auto" | "derp" | "relay";
+
 export interface Settings {
+  version?: number;
   relayAddress: string;
   relayAddress6: string;
   relayPassword: string;
+  relayPort: number;
+  relayTransfers: number;
+  pake: PakeMode;
   curve: string;
   hashAlgorithm: string;
+  transport: TransportMode;
   onlyLocal: boolean;
   disableLocal: boolean;
+  noMultiplexing: boolean;
+  multicast: string;
   noCompress: boolean;
   overwrite: boolean;
+  rename: boolean;
+  confirm: boolean;
+  ask: boolean;
+  letters: boolean;
   downloadDir: string;
   socks5: string;
   httpProxy: string;
   zipFolder: boolean;
+  gitIgnore: boolean;
   exclude: string;
+  excludeFile: string;
   throttleUpload: string;
   ip: string;
+  webUrl: string;
+  storeUrl: string;
+  storeDownloads: number;
+  storeExpiration: string;
   theme: "system" | "light" | "dark";
   language: string;
   savedCodes?: SavedCode[];
