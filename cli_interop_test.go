@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -110,14 +112,38 @@ func TestOfficialCLIInterop(t *testing.T) {
 }
 
 // runCLI starts the upstream CLI with stdin answers; it returns a wait func.
-func runCLI(t *testing.T, ctx context.Context, binary, stdin string, env []string, args ...string) (*bytes.Buffer, func() error) {
+func runCLI(t *testing.T, ctx context.Context, binary, stdin string, env []string, args ...string) (*syncBuffer, func() error) {
+	t.Helper()
+	return runCLIWithInput(t, ctx, binary, strings.NewReader(stdin), env, args...)
+}
+
+// syncBuffer is CLI output that tests may read while the process writes.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func runCLIWithInput(t *testing.T, ctx context.Context, binary string, stdin io.Reader, env []string, args ...string) (*syncBuffer, func() error) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(append(os.Environ(), "CROC_CONFIG_DIR="+t.TempDir(), "CROC_NO_UPDATE_CHECK=1"), env...)
-	cmd.Stdin = strings.NewReader(stdin)
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdin = stdin
+	cmd.WaitDelay = 5 * time.Second // never hang on a stdin copier
+	out := &syncBuffer{}
+	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +158,7 @@ func runCLI(t *testing.T, ctx context.Context, binary, stdin string, env []strin
 			_ = cmd.Wait()
 		}
 	})
-	return &out, cmd.Wait
+	return out, cmd.Wait
 }
 
 // The CLI features the desktop mirrors: --confirm verification words in

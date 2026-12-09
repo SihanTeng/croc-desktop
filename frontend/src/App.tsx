@@ -8,15 +8,17 @@ import ReceiveView from "./views/ReceiveView";
 import HistoryView from "./views/HistoryView";
 import LogsView from "./views/LogsView";
 import RelayView from "./views/RelayView";
+import TerminalView from "./views/TerminalView";
 import SettingsView from "./views/SettingsView";
 import { AcceptModal, ConfirmSendModal, OverwriteModal, SASModal } from "./components/Modals";
 import Logo from "./components/Logo";
 
-type Tab = "send" | "receive" | "history" | "logs" | "relay" | "settings";
+type Tab = "send" | "receive" | "terminal" | "history" | "logs" | "relay" | "settings";
 
 const tabs: { id: Tab; labelKey: string; icon: string }[] = [
   { id: "send", labelKey: "app.send", icon: "send" },
   { id: "receive", labelKey: "app.receive", icon: "receive" },
+  { id: "terminal", labelKey: "app.terminal", icon: "terminal" },
   { id: "history", labelKey: "app.history", icon: "history" },
   { id: "logs", labelKey: "app.logs", icon: "logs" },
   { id: "relay", labelKey: "app.relay", icon: "relay" },
@@ -49,6 +51,14 @@ function TabIcon({ name }: { name: string }) {
         <svg {...common}>
           <path d="M12 5v14" />
           <path d="M19 12l-7 7-7-7" />
+        </svg>
+      );
+    case "terminal":
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="M7 10l3 2-3 2" />
+          <path d="M12 15h5" />
         </svg>
       );
     case "history":
@@ -166,6 +176,9 @@ export default function App() {
         </div>
         <div className={tab === "receive" ? "" : "hidden"}>
           <ReceiveView transfer={transfer} />
+        </div>
+        <div className={tab === "terminal" ? "" : "hidden"}>
+          <TerminalView />
         </div>
         <div className={tab === "history" ? "" : "hidden"}>
           <HistoryView />

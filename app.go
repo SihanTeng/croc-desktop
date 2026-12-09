@@ -22,10 +22,11 @@ import (
 // App is the Wails-bound backend service. All exported methods are callable
 // from the frontend via generated bindings.
 type App struct {
-	tm *transferManager
-	rm *relayManager
-	hm *historyManager
-	lm *logManager
+	tm  *transferManager
+	rm  *relayManager
+	hm  *historyManager
+	lm  *logManager
+	ssh *sshManager
 
 	settingsMu sync.Mutex
 	settings   Settings
@@ -44,6 +45,7 @@ func NewApp() *App {
 		rm:       rm,
 		hm:       hm,
 		lm:       lm,
+		ssh:      newSSHManager(),
 		settings: loadSettings(),
 	}
 }
@@ -64,6 +66,7 @@ func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) er
 func (a *App) ServiceShutdown() error {
 	a.tm.cancelTransfer()
 	a.rm.stop()
+	a.ssh.stop()
 	return nil
 }
 
@@ -72,6 +75,7 @@ func (a *App) wireEmit(emit func(event string, data interface{})) {
 	a.tm.setEmit(emit)
 	a.lm.setEmit(emit)
 	a.rm.setEmit(emit)
+	a.ssh.setEmit(emit)
 }
 
 // --- dialogs ---

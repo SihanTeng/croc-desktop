@@ -219,3 +219,13 @@ func ApplyExclusions(files, emptyFolders []croc.FileInfo, totalFolders int, excl
 	}
 	return keptFiles, keptFolders, len(folders)
 }
+
+// SSHJoinCommand is the join command croc ssh prints for a code.
+func SSHJoinCommand(secret, relay, relayPassword string) string {
+	return formatSSHJoinCommand(secret, relay, relayPassword, false)
+}
+
+// SSHBrowserURL is the browser join link croc ssh prints for a code.
+func SSHBrowserURL(secret string) string {
+	return sshBrowserURL(secret)
+}

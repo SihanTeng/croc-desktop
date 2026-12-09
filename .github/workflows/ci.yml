@@ -30,6 +30,9 @@ jobs:
         run: |
           go test -timeout 180s ./src/receivefs ./src/pakekey ./src/codephrase
           go test -timeout 180s ./src/croc -run 'Test(Desktop|SendingText|ReceiveOverwrite|SizeZero|IncomingSymlink|NewSizeZero|ReceiveStdin|ReceiveTextArtifact|Declined|Stdout|Hostile|Marked|Unmarked|RejectsUnsupportedPeer|FailedPake|NewCtxCancellation|ReceiveCancellation)'
+          # packages the desktop patch touches: CLI shims, proxy DNS, shared terminals
+          go test -race -timeout 300s ./src/comm ./src/sshshare ./src/storeclient
+          go test -race -timeout 300s ./src/cli -run 'TestDesktop|ReceiveLink|PublicRelay'
 
       - name: Install unmodified croc CLI for interoperability tests
         env:

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/src/cli/desktop.go
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,231 @@
 +package cli
 +
 +// Embedder API for croc-desktop (not part of upstream croc).
@@ -221,6 +221,16 @@
 +		}
 +	}
 +	return keptFiles, keptFolders, len(folders)
++}
++
++// SSHJoinCommand is the join command croc ssh prints for a code.
++func SSHJoinCommand(secret, relay, relayPassword string) string {
++	return formatSSHJoinCommand(secret, relay, relayPassword, false)
++}
++
++// SSHBrowserURL is the browser join link croc ssh prints for a code.
++func SSHBrowserURL(secret string) string {
++	return sshBrowserURL(secret)
 +}
 --- /dev/null
 +++ b/src/cli/desktop_test.go
@@ -935,3 +945,89 @@
  		c.progressDisplay = newTransferProgressDisplay(c.FilesToTransfer, len(c.EmptyFoldersToTransfer), output, colorEnabled)
  	}
  	return c.progressDisplay
+--- a/src/sshshare/api.go
++++ b/src/sshshare/api.go
+@@ -76,6 +76,9 @@
+ 	TransportMode   TransportMode
+ 	OnEvent         func(JoinEvent)
+ 	Logf            func(string, ...any)
++	// Resizes reports window size changes when Terminal is not a real
++	// terminal, e.g. an embedded terminal view.
++	Resizes <-chan WindowSize
+ }
+ 
+ // HostEvent reports attachment lifecycle without exposing invitation codes or
+--- a/src/sshshare/client.go
++++ b/src/sshshare/client.go
+@@ -441,6 +441,11 @@
+ 	}
+ 	resizes, stopResize := watchWindowChanges(ctx, config.config.Terminal)
+ 	defer stopResize()
++	if config.config.Resizes != nil {
++		sessionCtx, cancel := context.WithCancel(ctx)
++		defer cancel()
++		resizes = forwardResizes(sessionCtx, config.config.Resizes)
++	}
+ 
+ 	connected, err := internalssh.Run(ctx, connection, internalssh.Config{
+ 		ExpectedHostKey: expectedHostKey,
+@@ -526,3 +531,28 @@
+ 	defer r.mu.Unlock()
+ 	return r.stopped
+ }
++
++// forwardResizes relays caller-supplied window sizes to one SSH session.
++func forwardResizes(ctx context.Context, sizes <-chan WindowSize) <-chan internalssh.WindowSize {
++	out := make(chan internalssh.WindowSize, 1)
++	go func() {
++		defer close(out)
++		for {
++			select {
++			case size, ok := <-sizes:
++				if !ok {
++					return
++				}
++				size = normalizeWindowSize(size)
++				select {
++				case out <- internalssh.WindowSize{Width: size.Width, Height: size.Height}:
++				case <-ctx.Done():
++					return
++				}
++			case <-ctx.Done():
++				return
++			}
++		}
++	}()
++	return out
++}
+--- a/src/sshshare/terminal.go
++++ b/src/sshshare/terminal.go
+@@ -49,6 +49,7 @@
+ 
+ 	resizePTY func(WindowSize) error
+ 	stopPTY   func() error
++	ptyClosed bool // guarded by resizeMu: no resize may touch a closed PTY
+ }
+ 
+ func newTerminalHub(
+@@ -342,6 +343,9 @@
+ 		// resize, and detach calls cannot apply an older size last.
+ 		h.resizeMu.Lock()
+ 		defer h.resizeMu.Unlock()
++		if h.ptyClosed {
++			return
++		}
+ 		h.mu.Lock()
+ 		size := h.sharedWindowSizeLocked()
+ 		h.mu.Unlock()
+@@ -362,7 +366,10 @@
+ 		if h.stopPTY != nil {
+ 			h.closeErr = errors.Join(h.closeErr, h.stopPTY())
+ 		}
++		h.resizeMu.Lock()
++		h.ptyClosed = true
+ 		h.closeErr = errors.Join(h.closeErr, h.pty.Close())
++		h.resizeMu.Unlock()
+ 		h.finish(h.closeErr)
+ 	})
+ 	return h.closeErr

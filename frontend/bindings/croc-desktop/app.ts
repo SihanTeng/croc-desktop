@@ -113,9 +113,18 @@ export function GetRelayState(): $CancellablePromise<$models.relayState> {
     });
 }
 
+/**
+ * GetSSHSession describes the open session, if any.
+ */
+export function GetSSHSession(): $CancellablePromise<$models.SSHSessionInfo> {
+    return $Call.ByID(34027777).then(($result: any) => {
+        return $$createType6($result);
+    });
+}
+
 export function GetSettings(): $CancellablePromise<$models.Settings> {
     return $Call.ByID(2554697378).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType7($result);
     });
 }
 
@@ -124,7 +133,7 @@ export function GetSettings(): $CancellablePromise<$models.Settings> {
  */
 export function GetShareInfo(): $CancellablePromise<$models.shareInfo | null> {
     return $Call.ByID(1736681014).then(($result: any) => {
-        return $$createType8($result);
+        return $$createType9($result);
     });
 }
 
@@ -134,7 +143,7 @@ export function GetShareInfo(): $CancellablePromise<$models.shareInfo | null> {
  */
 export function GetStoredTransfers(): $CancellablePromise<cli$0.StoreReceipt[]> {
     return $Call.ByID(231880108).then(($result: any) => {
-        return $$createType10($result);
+        return $$createType11($result);
     });
 }
 
@@ -160,7 +169,7 @@ export function NormalizeCode(input: string): $CancellablePromise<string> {
  */
 export function PathsIsDir(paths: string[]): $CancellablePromise<string[]> {
     return $Call.ByID(2780421882, paths).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
@@ -170,7 +179,7 @@ export function PickDirectory(): $CancellablePromise<string> {
 
 export function PickFiles(): $CancellablePromise<string[]> {
     return $Call.ByID(4162647679).then(($result: any) => {
-        return $$createType11($result);
+        return $$createType12($result);
     });
 }
 
@@ -208,6 +217,52 @@ export function RespondSAS(match: boolean): $CancellablePromise<void> {
  */
 export function RevokeStoredTransfer(id: string): $CancellablePromise<void> {
     return $Call.ByID(130252275, id);
+}
+
+/**
+ * SSHHost starts sharing a shell from the home folder and attaches it to the
+ * terminal view. Others join with the read-write or read-only invitation.
+ */
+export function SSHHost(cols: number, rows: number): $CancellablePromise<$models.sshHostInfo | null> {
+    return $Call.ByID(2828561363, cols, rows).then(($result: any) => {
+        return $$createType14($result);
+    });
+}
+
+/**
+ * SSHHostSupported reports whether this platform can host (Windows can join).
+ */
+export function SSHHostSupported(): $CancellablePromise<boolean> {
+    return $Call.ByID(2600686847);
+}
+
+/**
+ * SSHInput sends keystrokes from the terminal view.
+ */
+export function SSHInput(data: string): $CancellablePromise<void> {
+    return $Call.ByID(3709299103, data);
+}
+
+/**
+ * SSHJoin connects the terminal view to someone's shared terminal. The input
+ * may be the code, the join command croc ssh prints, or its browser link.
+ */
+export function SSHJoin(input: string, cols: number, rows: number): $CancellablePromise<void> {
+    return $Call.ByID(2867476189, input, cols, rows);
+}
+
+/**
+ * SSHResize reports the terminal view's size in character cells.
+ */
+export function SSHResize(cols: number, rows: number): $CancellablePromise<void> {
+    return $Call.ByID(727969621, cols, rows);
+}
+
+/**
+ * SSHStop ends the session: a host stops sharing for everyone, a guest leaves.
+ */
+export function SSHStop(): $CancellablePromise<void> {
+    return $Call.ByID(1987651177);
 }
 
 export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
@@ -277,9 +332,12 @@ const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = $models.logEntry.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $models.relayState.createFrom;
-const $$createType6 = $models.Settings.createFrom;
-const $$createType7 = $models.shareInfo.createFrom;
-const $$createType8 = $Create.Nullable($$createType7);
-const $$createType9 = cli$0.StoreReceipt.createFrom;
-const $$createType10 = $Create.Array($$createType9);
-const $$createType11 = $Create.Array($Create.Any);
+const $$createType6 = $models.SSHSessionInfo.createFrom;
+const $$createType7 = $models.Settings.createFrom;
+const $$createType8 = $models.shareInfo.createFrom;
+const $$createType9 = $Create.Nullable($$createType8);
+const $$createType10 = cli$0.StoreReceipt.createFrom;
+const $$createType11 = $Create.Array($$createType10);
+const $$createType12 = $Create.Array($Create.Any);
+const $$createType13 = $models.sshHostInfo.createFrom;
+const $$createType14 = $Create.Nullable($$createType13);

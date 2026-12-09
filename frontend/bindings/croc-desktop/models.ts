@@ -42,6 +42,38 @@ export class AppInfo {
 }
 
 /**
+ * SSHSessionInfo lets the terminal view restore itself.
+ */
+export class SSHSessionInfo {
+    /**
+     * "", "host" or "join"
+     */
+    "mode": string;
+    "host"?: sshHostInfo | null;
+
+    /** Creates a new SSHSessionInfo instance. */
+    constructor($$source: Partial<SSHSessionInfo> = {}) {
+        if (!("mode" in $$source)) {
+            this["mode"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SSHSessionInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SSHSessionInfo {
+        const $$createField1_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("host" in $$parsedSource) {
+            $$parsedSource["host"] = $$createField1_0($$parsedSource["host"]);
+        }
+        return new SSHSessionInfo($$parsedSource as Partial<SSHSessionInfo>);
+    }
+}
+
+/**
  * SavedCode is a remembered receive code (favorite), managed from the
  * Receive view.
  */
@@ -299,7 +331,7 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField35_0 = $$createType1;
+        const $$createField35_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("savedCodes" in $$parsedSource) {
             $$parsedSource["savedCodes"] = $$createField35_0($$parsedSource["savedCodes"]);
@@ -386,7 +418,7 @@ export class historyItem {
      */
     static createFrom($$source: any = {}): historyItem {
         const $$createField1_0 = $Create.DateFromTime;
-        const $$createField7_0 = $$createType3;
+        const $$createField7_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("time" in $$parsedSource) {
             $$parsedSource["time"] = $$createField1_0($$parsedSource["time"]);
@@ -461,7 +493,7 @@ export class relayState {
      * Creates a new relayState instance from a string or object.
      */
     static createFrom($$source: any = {}): relayState {
-        const $$createField1_0 = $$createType4;
+        const $$createField1_0 = $$createType6;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("ports" in $$parsedSource) {
             $$parsedSource["ports"] = $$createField1_0($$parsedSource["ports"]);
@@ -499,9 +531,88 @@ export class shareInfo {
     }
 }
 
+/**
+ * sshHostInfo describes a hosted shared terminal.
+ */
+export class sshHostInfo {
+    "readWrite": sshInvite;
+    "readOnly": sshInvite;
+    "expiresAt": Date;
+
+    /** Creates a new sshHostInfo instance. */
+    constructor($$source: Partial<sshHostInfo> = {}) {
+        if (!("readWrite" in $$source)) {
+            this["readWrite"] = (new sshInvite());
+        }
+        if (!("readOnly" in $$source)) {
+            this["readOnly"] = (new sshInvite());
+        }
+        if (!("expiresAt" in $$source)) {
+            this["expiresAt"] = new Date("0001-01-01T00:00:00.000Z");
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new sshHostInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): sshHostInfo {
+        const $$createField0_0 = $$createType7;
+        const $$createField1_0 = $$createType7;
+        const $$createField2_0 = $Create.DateFromTime;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("readWrite" in $$parsedSource) {
+            $$parsedSource["readWrite"] = $$createField0_0($$parsedSource["readWrite"]);
+        }
+        if ("readOnly" in $$parsedSource) {
+            $$parsedSource["readOnly"] = $$createField1_0($$parsedSource["readOnly"]);
+        }
+        if ("expiresAt" in $$parsedSource) {
+            $$parsedSource["expiresAt"] = $$createField2_0($$parsedSource["expiresAt"]);
+        }
+        return new sshHostInfo($$parsedSource as Partial<sshHostInfo>);
+    }
+}
+
+/**
+ * sshInvite is one role's join instructions, as croc ssh prints them.
+ */
+export class sshInvite {
+    "code": string;
+    "command": string;
+    "browserUrl": string;
+
+    /** Creates a new sshInvite instance. */
+    constructor($$source: Partial<sshInvite> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+        if (!("browserUrl" in $$source)) {
+            this["browserUrl"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new sshInvite instance from a string or object.
+     */
+    static createFrom($$source: any = {}): sshInvite {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new sshInvite($$parsedSource as Partial<sshInvite>);
+    }
+}
+
 // Private type creation functions
-const $$createType0 = SavedCode.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = historyFile.createFrom;
+const $$createType0 = sshHostInfo.createFrom;
+const $$createType1 = $Create.Nullable($$createType0);
+const $$createType2 = SavedCode.createFrom;
 const $$createType3 = $Create.Array($$createType2);
-const $$createType4 = $Create.Array($Create.Any);
+const $$createType4 = historyFile.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = sshInvite.createFrom;

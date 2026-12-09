@@ -441,6 +441,11 @@ func runSSHSession(ctx context.Context, config clientSessionConfig, offer sshOff
 	}
 	resizes, stopResize := watchWindowChanges(ctx, config.config.Terminal)
 	defer stopResize()
+	if config.config.Resizes != nil {
+		sessionCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		resizes = forwardResizes(sessionCtx, config.config.Resizes)
+	}
 
 	connected, err := internalssh.Run(ctx, connection, internalssh.Config{
 		ExpectedHostKey: expectedHostKey,
@@ -525,4 +530,29 @@ func (r *detachReader) Stopped() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.stopped
+}
+
+// forwardResizes relays caller-supplied window sizes to one SSH session.
+func forwardResizes(ctx context.Context, sizes <-chan WindowSize) <-chan internalssh.WindowSize {
+	out := make(chan internalssh.WindowSize, 1)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case size, ok := <-sizes:
+				if !ok {
+					return
+				}
+				size = normalizeWindowSize(size)
+				select {
+				case out <- internalssh.WindowSize{Width: size.Width, Height: size.Height}:
+				case <-ctx.Done():
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out
 }

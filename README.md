@@ -183,17 +183,32 @@ bottom-tab layout without a phone.
 
 1. Open **Send**.
 2. Drop files or a folder, browse to pick them, or switch to **Text** for a snippet.
-3. Press **Send**. You’ll get a short **code** and a **QR**.
-4. Share the code (or the QR image) with the person receiving.
+3. Press **Send**. You’ll get a short **code**, the matching `croc` command, a
+   **web link** for people without croc, and a **QR** of that link. You can
+   also choose your own code.
+4. Share any of them with the person receiving.
 5. Wait for them to accept — progress shows live. Cancel anytime with the button or `Esc`.
 
 ### Receive something
 
 1. Open **Receive**.
-2. Paste the code (or a whole `croc …` command / share link) — or load a **QR screenshot**.
+2. Paste the code (or a whole `croc …` command, receive link or stored-transfer
+   token) — or load a **QR screenshot**.
 3. Choose a download folder if you like, then **Receive**.
 4. **Accept** (or decline) when the prompt appears.
 5. When it’s done, open previews for images, video, audio, or text right in the app.
+
+### Send for later
+
+Tick **Upload as a stored link** to encrypt files on your device and upload
+them for a limited time and number of downloads (`croc send --store`). Share
+the browser link or token; revoke unused uploads from **History**.
+
+### Share a terminal
+
+Open **Terminal** to share a shell (macOS and Linux) with read/write and
+read-only invitations, or join someone’s `croc ssh` session from its code,
+command or browser link.
 
 ### Everyday extras
 
@@ -205,10 +220,12 @@ bottom-tab layout without a phone.
 
 ## croc engine compatibility
 
-This build uses **croc v11.7.2**. Both devices need croc v11; older desktop
-versions using v10 must be upgraded. Codes now use three words, and text messages
-are limited to 1 MiB. See [migration behavior and verification](docs/croc-v11-migration.md)
-for details, including preserved relay/proxy routing.
+This build uses **croc v11.7.2** and follows the CLI: the same public relay
+directory, codes, receive links, verification words, stored transfers and
+shared terminals. Both devices need croc v11; older desktop versions using v10
+must be upgraded. Text messages are limited to 1 MiB. See
+[migration behavior and verification](docs/croc-v11-migration.md) for details,
+including how proxies affect routing.
 
 ## Features
 
@@ -216,8 +233,12 @@ for details, including preserved relay/proxy routing.
 
 - Files & folders (drag and drop or picker)
 - Text snippets
-- QR code + copy code / copy CLI command
-- Paste codes in any common format (`code`, `croc code`, `CROC_SECRET=…`, share links)
+- QR code, web receive link, copy code / copy CLI command (as `croc send` prints it)
+- Custom codes and letter-only codes; croc’s public relay directory
+- Verification words (`--confirm`) and recipient approval (`--ask`)
+- Stored transfers: encrypted uploads with link, token, limits and revoke
+- Shared terminals (`croc ssh`): host or join, read/write or read-only
+- Paste codes in any common format (`code`, `croc code`, `CROC_SECRET=…`, receive links, stored tokens)
 - Decode codes from QR screenshots
 - Accept / decline and overwrite / resume prompts
 - Live progress, stall hints, cancel anytime
@@ -230,9 +251,9 @@ for details, including preserved relay/proxy routing.
 - Transfer **history** that survives restarts
 - Live **logs** with level filters
 - Optional in-app **relay**
-- Custom relay address & password, crypto curve, hash algorithm
-- Local-only / disable-local modes, compression, proxies (SOCKS5 / HTTP)
-- Zip folders, exclude patterns, upload rate limit
+- Custom relay address, password and ports; key exchange (post-quantum or SPAKE2) and hash algorithm
+- Transport (auto / relay / DERP), local-only / disable-local modes, multicast, multiplexing, compression, proxies (SOCKS5 / HTTP)
+- Zip folders, exclude patterns and exact paths, `.gitignore`, rename instead of overwrite, upload rate limit
 - Light / dark / system theme
 - Languages: English, 简体中文, 繁體中文, Español, Français, Deutsch, 日本語
 - Responsive layout: side rail on desktop; **bottom tabs on phones / small windows**

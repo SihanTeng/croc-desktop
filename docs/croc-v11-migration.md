@@ -1,6 +1,50 @@
 # croc v11 desktop migration
 
-The desktop now uses **croc v11.5.4**, the latest published release checked on
+## Update: croc v11.7.2 and CLI parity (2026-12-09)
+
+The desktop now uses **croc v11.7.2** and mirrors the CLI's behavior, so a
+desktop and a CLI peer always agree on relay, codes and security checks:
+
+- **Public relay directory.** With the default relays, codes map to a relay
+  from croc's public relay directory exactly as `croc send` / `croc receive` do
+  (`--letters` codes included). Custom relays, local-only mode and a manual
+  sender address keep their own routing.
+- **Transport follows the CLI.** Senders use the configured transport
+  (auto, relay or DERP); receivers negotiate automatically. Tailcat is turned
+  off only when a SOCKS5 or HTTP proxy is configured, because its data path
+  bypasses croc's proxy dialer. A DERP-only transport cannot be combined with a
+  proxy or local-only mode.
+- **Share card = CLI output.** The copied command is the one `croc send`
+  prints (`croc [--relay …] [--pass …] [--pake pq] code`, shell-quoted). The web
+  receive link (`https://getcroc.com/?code=…`, or `--web-url`) is shown with a
+  QR. Receive links pasted into the app keep their relay hint.
+- **Security options:** key exchange (Auto, post-quantum only, classic SPAKE2;
+  the curve applies only to SPAKE2 and the old `p256` default migrates to
+  croc's `p384`), `--confirm` verification words, and `--ask` recipient
+  approval, each with a prompt on both sides.
+- **Transfer options:** custom codes, `--rename`, `--git`, `--exclude-file`,
+  `--no-multi`, `--multicast`, relay base port and transfer ports. `--exclude`
+  now filters every send, not only zipped folders.
+- **Stored transfers (`croc send --store`).** Files are encrypted locally and
+  uploaded for a limited lifetime and number of downloads; the app shows the
+  browser link, the `croc-store-v1` token and a QR, receives tokens and links,
+  and revokes uploads. Revoke receipts are shared with the CLI.
+- **Shared terminals (`croc ssh`).** A Terminal tab hosts a shell (macOS and
+  Linux) or joins one from a code, the printed join command or the browser
+  link, with read/write and read-only invitations. Post-quantum-only key
+  exchange is refused here, as in the CLI.
+
+The vendored snapshot also fixes two upstream races found by the desktop
+suites: concurrent PTY resize and close in `sshshare`, and proxy settings for
+public relay DNS lookups now follow the transfer's own context. Guests of
+`sshshare` may supply window sizes for embedded terminals.
+
+The two bullets below about the copy command and Tailcat are superseded by
+this update.
+
+## croc v11.5.4 migration (2026-09-27)
+
+The desktop moved to **croc v11.5.4**, the latest published release checked on
 2026-09-27, building on PR #2's v11 import migration. This includes the v11.5.4
 fixes for skipped archive extraction and accidental stdout-file deletion.
 

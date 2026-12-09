@@ -76,6 +76,9 @@ type ClientConfig struct {
 	TransportMode   TransportMode
 	OnEvent         func(JoinEvent)
 	Logf            func(string, ...any)
+	// Resizes reports window size changes when Terminal is not a real
+	// terminal, e.g. an embedded terminal view.
+	Resizes <-chan WindowSize
 }
 
 // HostEvent reports attachment lifecycle without exposing invitation codes or

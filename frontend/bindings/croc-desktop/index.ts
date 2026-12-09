@@ -8,6 +8,7 @@ export {
 
 export {
     AppInfo,
+    SSHSessionInfo,
     SavedCode,
     Settings
 } from "./models.js";

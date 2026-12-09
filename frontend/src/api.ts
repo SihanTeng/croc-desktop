@@ -40,6 +40,13 @@ type WailsApp = {
   SaveSettings(s: Settings): Promise<void>;
   GetAppInfo(): Promise<AppInfo>;
   StartRelay(ports: string[], password: string): Promise<void>;
+  SSHHostSupported(): Promise<boolean>;
+  SSHHost(cols: number, rows: number): Promise<SSHHostInfo>;
+  SSHJoin(input: string, cols: number, rows: number): Promise<void>;
+  SSHInput(data: string): Promise<void>;
+  SSHResize(cols: number, rows: number): Promise<void>;
+  SSHStop(): Promise<void>;
+  GetSSHSession(): Promise<SSHSessionInfo>;
   StopRelay(): Promise<void>;
   GetRelayState(): Promise<RelayState>;
 };
@@ -97,6 +104,8 @@ const previewStub: Partial<WailsApp> = {
   GetStoredTransfers: () => Promise.resolve([]),
   GetShareInfo: () => Promise.resolve(null),
   GetRelayState: () => Promise.resolve({ running: false }),
+  GetSSHSession: () => Promise.resolve({ mode: "" }),
+  SSHHostSupported: () => Promise.resolve(true),
 };
 
 const rejectingProxy = new Proxy(
@@ -254,6 +263,45 @@ export interface StoreReceipt {
   id: string;
   origin: string;
   expiresAt: string | Date;
+}
+
+/** One croc ssh invitation, as the CLI prints it. */
+export interface SSHInvite {
+  code: string;
+  command: string;
+  browserUrl: string;
+}
+
+export interface SSHHostInfo {
+  readWrite: SSHInvite;
+  readOnly: SSHInvite;
+  expiresAt: string | Date;
+}
+
+export interface SSHSessionInfo {
+  mode: "" | "host" | "join";
+  host?: SSHHostInfo | null;
+}
+
+/** A guest connection's progress (ssh:state). */
+export interface SSHState {
+  state: "connecting" | "connected" | "disconnected" | "reconnecting" | "detached";
+  role?: string;
+  transport?: string;
+  attempt?: number;
+  retryInSeconds?: number;
+  error?: string;
+}
+
+export interface SSHParticipants {
+  role: string;
+  connected: boolean;
+  attachments: number;
+}
+
+export interface SSHEnded {
+  detached: boolean;
+  error?: string;
 }
 
 export type PakeMode = "auto" | "pq" | "spake2";

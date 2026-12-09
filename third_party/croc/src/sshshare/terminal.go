@@ -49,6 +49,7 @@ type terminalHub struct {
 
 	resizePTY func(WindowSize) error
 	stopPTY   func() error
+	ptyClosed bool // guarded by resizeMu: no resize may touch a closed PTY
 }
 
 func newTerminalHub(
@@ -342,6 +343,9 @@ func (h *terminalHub) applyWindowSize() {
 		// resize, and detach calls cannot apply an older size last.
 		h.resizeMu.Lock()
 		defer h.resizeMu.Unlock()
+		if h.ptyClosed {
+			return
+		}
 		h.mu.Lock()
 		size := h.sharedWindowSizeLocked()
 		h.mu.Unlock()
@@ -362,7 +366,10 @@ func (h *terminalHub) Close() error {
 		if h.stopPTY != nil {
 			h.closeErr = errors.Join(h.closeErr, h.stopPTY())
 		}
+		h.resizeMu.Lock()
+		h.ptyClosed = true
 		h.closeErr = errors.Join(h.closeErr, h.pty.Close())
+		h.resizeMu.Unlock()
 		h.finish(h.closeErr)
 	})
 	return h.closeErr
