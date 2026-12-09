@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/schollz/croc/v11/src/store"
+	"github.com/schollz/croc/v11/src/termui"
 )
 
 // CROC_TEST_CLI must point to an unmodified upstream v11 CLI, not the patched
@@ -103,4 +107,173 @@ func TestOfficialCLIInterop(t *testing.T) {
 			})
 		}
 	}
+}
+
+// runCLI starts the upstream CLI with stdin answers; it returns a wait func.
+func runCLI(t *testing.T, ctx context.Context, binary, stdin string, env []string, args ...string) (*bytes.Buffer, func() error) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(append(os.Environ(), "CROC_CONFIG_DIR="+t.TempDir(), "CROC_NO_UPDATE_CHECK=1"), env...)
+	cmd.Stdin = strings.NewReader(stdin)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("CLI %v output:\n%s", args, out.String())
+		}
+	})
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	return &out, cmd.Wait
+}
+
+// The CLI features the desktop mirrors: --confirm verification words in
+// both directions, receive links, --letters codes and stored transfers.
+func TestOfficialCLIFeatureInterop(t *testing.T) {
+	binary := os.Getenv("CROC_TEST_CLI")
+	if binary == "" {
+		t.Skip("set CROC_TEST_CLI to an upstream croc v11.7.2 binary")
+	}
+	relayArgs := []string{"--relay", "127.0.0.1:" + testRelayPorts[0], "--pass", "pass123"}
+	payload := "verified 🐊"
+	source := filepath.Join(t.TempDir(), "confirm.txt")
+	if err := os.WriteFile(source, []byte(payload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("cli-confirm-send", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		app, events := newTestApp()
+		events.onAccept = func() { app.RespondAccept(true) }
+		var words [2]string
+		events.onSAS = func(p sasPayload) { words = p.Words; app.RespondSAS(true) }
+		code := fmt.Sprintf("1234-confirm-%d", time.Now().UnixNano())
+		out, wait := runCLI(t, ctx, binary, "y\n", []string{"CROC_SECRET=" + code},
+			append(relayArgs, "--yes", "--confirm", "--ignore-stdin", "send", "--no-local", "--transport", "relay", source)...)
+		outDir := t.TempDir()
+		if err := app.StartReceive(code, outDir); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, events, "desktop receive with --confirm")
+		if err := wait(); err != nil {
+			t.Fatalf("CLI: %v\n%s", err, out)
+		}
+		if words[0] == "" || !strings.Contains(out.String(), words[0]) || !strings.Contains(out.String(), words[1]) {
+			t.Fatalf("desktop words %v not shown by the CLI:\n%s", words, out)
+		}
+	})
+
+	t.Run("desktop-confirm-send-to-cli", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		app, events := newTestApp()
+		app.settings.Confirm = true
+		events.onSAS = func(sasPayload) { app.RespondSAS(true) }
+		code, err := app.StartSend([]string{source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		outDir := t.TempDir()
+		// the CLI receiver must approve the words even with --yes
+		out, wait := runCLI(t, ctx, binary, "y\n", []string{"CROC_SECRET=" + code},
+			append(relayArgs, "--yes", "--out", outDir)...)
+		waitDone(t, events, "desktop send with --confirm")
+		if err := wait(); err != nil {
+			t.Fatalf("CLI: %v\n%s", err, out)
+		}
+		if got, _ := os.ReadFile(filepath.Join(outDir, "confirm.txt")); string(got) != payload {
+			t.Fatalf("CLI received %q\n%s", got, out)
+		}
+	})
+
+	t.Run("cli-receives-desktop-link-and-letters", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		app, events := newTestApp()
+		app.settings.Letters = true
+		code, err := app.StartSend([]string{source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parts := strings.Split(code, "-"); len(parts) != 3 || len(parts[0]) != 8 {
+			t.Fatalf("--letters code = %q", code)
+		}
+		link := app.GetShareInfo().WebURL
+		outDir := t.TempDir()
+		// a receive link on the command line carries its own relay hint
+		out, wait := runCLI(t, ctx, binary, "", nil, "--pass", "pass123", "--yes", "--out", outDir, link)
+		waitDone(t, events, "desktop send via link")
+		if err := wait(); err != nil {
+			t.Fatalf("CLI: %v\n%s", err, out)
+		}
+		if got, _ := os.ReadFile(filepath.Join(outDir, "confirm.txt")); string(got) != payload {
+			t.Fatalf("CLI received %q\n%s", got, out)
+		}
+	})
+
+	t.Run("stored-transfers", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+		service, err := store.New(store.Config{
+			Root: t.TempDir(), MaxTransferBytes: 8 << 20, MaxTotalBytes: 32 << 20, MinFreeBytes: 1,
+			MaxDownloads: 10, CreatePerHour: 100, MaxActiveUploads: 10, DisableRootLock: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(service)
+		defer server.Close()
+
+		// desktop uploads, CLI downloads from the token
+		app, events := newTestApp()
+		app.settings.StoreURL = server.URL
+		if err := app.StartStoredSend([]string{source}); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, events, "desktop stored upload")
+		res := events.payload(eventStored).(storedResult)
+		outDir := t.TempDir()
+		out, wait := runCLI(t, ctx, binary, "", []string{"CROC_STORE_TOKEN=" + res.Token}, "--yes", "--out", outDir)
+		if err := wait(); err != nil {
+			t.Fatalf("CLI stored receive: %v\n%s", err, out)
+		}
+		if got, _ := os.ReadFile(filepath.Join(outDir, "confirm.txt")); string(got) != payload {
+			t.Fatalf("CLI received %q\n%s", got, out)
+		}
+
+		// CLI uploads, desktop downloads from the printed token
+		out, wait = runCLI(t, ctx, binary, "", nil, "--yes", "--ignore-stdin", "send", "--store", "--store-url", server.URL, source)
+		if err := wait(); err != nil {
+			t.Fatalf("CLI stored send: %v\n%s", err, out)
+		}
+		token := ""
+		for _, field := range strings.Fields(termui.Plain(out.String())) {
+			if strings.HasPrefix(field, "croc-store-v1.") {
+				token = field
+			}
+		}
+		if token == "" {
+			t.Fatalf("no token in CLI output:\n%s", out)
+		}
+		receiver, receiverEvents := newTestApp()
+		receiverEvents.onAccept = func() { receiver.RespondAccept(true) }
+		outDir = t.TempDir()
+		if err := receiver.StartReceive(token, outDir); err != nil {
+			t.Fatal(err)
+		}
+		waitDone(t, receiverEvents, "desktop stored receive")
+		if got, _ := os.ReadFile(filepath.Join(outDir, "confirm.txt")); string(got) != payload {
+			t.Fatalf("desktop received %q", got)
+		}
+	})
 }

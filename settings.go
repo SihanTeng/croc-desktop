@@ -3,16 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/croc"
 	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
+	storeapi "github.com/schollz/croc/v11/src/store"
 	"github.com/schollz/croc/v11/src/utils"
+	"github.com/schollz/pake/v3"
 )
 
 // SavedCode is a remembered receive code (favorite), managed from the
@@ -23,39 +28,91 @@ type SavedCode struct {
 }
 
 // Settings holds the user-configurable options shown in the Settings view.
-// It maps onto croc.Options; see buildCrocOptions.
+// It maps onto croc.Options; see buildCrocOptions. Field names follow the
+// CLI flags they mirror.
 type Settings struct {
-	RelayAddress   string      `json:"relayAddress"`
-	RelayAddress6  string      `json:"relayAddress6"`
-	RelayPassword  string      `json:"relayPassword"`
-	Curve          string      `json:"curve"`
-	HashAlgorithm  string      `json:"hashAlgorithm"`
-	OnlyLocal      bool        `json:"onlyLocal"`
-	DisableLocal   bool        `json:"disableLocal"`
-	NoCompress     bool        `json:"noCompress"`
-	Overwrite      bool        `json:"overwrite"`
-	DownloadDir    string      `json:"downloadDir"`
-	Socks5         string      `json:"socks5"`
-	HttpProxy      string      `json:"httpProxy"`
-	ZipFolder      bool        `json:"zipFolder"`
-	Exclude        string      `json:"exclude"`
-	ThrottleUpload string      `json:"throttleUpload"`
-	IP             string      `json:"ip"`
-	Theme          string      `json:"theme"`    // system | light | dark
-	Language       string      `json:"language"` // system | <locale>, e.g. en, zh-CN
-	SavedCodes     []SavedCode `json:"savedCodes,omitempty"`
+	// Version is the settings schema; see migrateSettings.
+	Version        int    `json:"version"`
+	RelayAddress   string `json:"relayAddress"`
+	RelayAddress6  string `json:"relayAddress6"`
+	RelayPassword  string `json:"relayPassword"`
+	RelayPort      int    `json:"relayPort"`      // --port
+	RelayTransfers int    `json:"relayTransfers"` // --transfers
+	Pake           string `json:"pake"`           // --pake: auto | pq | spake2
+	Curve          string `json:"curve"`          // --curve, used with pake spake2
+	HashAlgorithm  string `json:"hashAlgorithm"`
+	Transport      string `json:"transport"` // --transport: auto | derp | relay
+	OnlyLocal      bool   `json:"onlyLocal"`
+	DisableLocal   bool   `json:"disableLocal"`
+	NoMultiplexing bool   `json:"noMultiplexing"` // --no-multi
+	Multicast      string `json:"multicast"`      // --multicast
+	NoCompress     bool   `json:"noCompress"`
+	Overwrite      bool   `json:"overwrite"`
+	Rename         bool   `json:"rename"`  // --rename
+	Confirm        bool   `json:"confirm"` // --confirm: compare verification words
+	Ask            bool   `json:"ask"`     // --ask: confirm the recipient's machine
+	Letters        bool   `json:"letters"` // --letters codes
+	DownloadDir    string `json:"downloadDir"`
+	Socks5         string `json:"socks5"`
+	HttpProxy      string `json:"httpProxy"`
+	ZipFolder      bool   `json:"zipFolder"`
+	GitIgnore      bool   `json:"gitIgnore"` // --git
+	Exclude        string `json:"exclude"`
+	ExcludeFile    string `json:"excludeFile"` // --exclude-file
+	ThrottleUpload string `json:"throttleUpload"`
+	IP             string `json:"ip"`
+	WebURL         string `json:"webUrl"` // --web-url
+	// Stored transfers (croc send --store)
+	StoreURL        string      `json:"storeUrl"`
+	StoreDownloads  int         `json:"storeDownloads"`
+	StoreExpiration string      `json:"storeExpiration"`
+	Theme           string      `json:"theme"`    // system | light | dark
+	Language        string      `json:"language"` // system | <locale>, e.g. en, zh-CN
+	SavedCodes      []SavedCode `json:"savedCodes,omitempty"`
 }
+
+const (
+	settingsVersion   = 2
+	defaultWebURL     = "https://getcroc.com"
+	defaultMulticast  = "239.255.255.250"
+	defaultRelayPort  = 9009
+	defaultTransfers  = 4
+	defaultExpiration = "1d"
+)
 
 var settingsMu sync.Mutex
 
 func defaultSettings() Settings {
 	return Settings{
-		RelayAddress:  models.DEFAULT_RELAY,
-		RelayAddress6: models.DEFAULT_RELAY6,
-		RelayPassword: models.DEFAULT_PASSPHRASE,
-		Curve:         "p256",
-		HashAlgorithm: "xxhash",
+		Version:         settingsVersion,
+		RelayAddress:    models.DEFAULT_RELAY,
+		RelayAddress6:   models.DEFAULT_RELAY6,
+		RelayPassword:   models.DEFAULT_PASSPHRASE,
+		RelayPort:       defaultRelayPort,
+		RelayTransfers:  defaultTransfers,
+		Pake:            string(pakekey.ModeAuto),
+		Curve:           pakekey.DefaultCurve,
+		HashAlgorithm:   "xxhash",
+		Transport:       string(croc.TransportAuto),
+		Multicast:       defaultMulticast,
+		WebURL:          defaultWebURL,
+		StoreURL:        defaultWebURL,
+		StoreDownloads:  1,
+		StoreExpiration: defaultExpiration,
 	}
+}
+
+// migrateSettings upgrades a settings file written by an older version.
+func migrateSettings(s Settings) Settings {
+	if s.Version < 2 {
+		// v1 stored the old p256 default for everyone; croc 11.7 defaults to
+		// p384 and an explicit curve now selects SPAKE2 over post-quantum.
+		if s.Curve == "p256" || s.Curve == "" {
+			s.Curve = pakekey.DefaultCurve
+		}
+		s.Version = 2
+	}
+	return s
 }
 
 func settingsFile() (string, error) {
@@ -83,10 +140,13 @@ func loadSettings() Settings {
 		fromLegacy = true
 	}
 	// keep defaults for anything missing from the file
+	s.Version = 0 // files without a version predate schema 2
 	_ = json.Unmarshal(b, &s)
+	migrated := s.Version < settingsVersion
+	s = migrateSettings(s)
 	// one-shot migrate: persist under the current name so upgrades keep
 	// working without relying on the legacy path forever
-	if fromLegacy {
+	if fromLegacy || migrated {
 		_ = saveSettings(s)
 	}
 	return s
@@ -136,29 +196,124 @@ func splitExclude(s string) []string {
 	return out
 }
 
+// validateSettings rejects values croc would refuse or panic on.
+func validateSettings(s Settings) error {
+	if !validThrottle(s.ThrottleUpload) {
+		return fmt.Errorf("invalid upload limit %q — use a number with an optional k/m/g suffix, e.g. 500k or 2m", s.ThrottleUpload)
+	}
+	mode, err := pakekey.ParseMode(s.Pake)
+	if err != nil {
+		return err
+	}
+	if _, err = croc.ParseTransportMode(s.Transport); err != nil {
+		return err
+	}
+	if s.Overwrite && s.Rename {
+		return fmt.Errorf("choose either overwrite or rename for existing files")
+	}
+	if s.Transport == string(croc.TransportDERP) && (s.Socks5 != "" || s.HttpProxy != "") {
+		return fmt.Errorf("the derp transport cannot use a proxy — choose auto or relay")
+	}
+	if s.Transport == string(croc.TransportDERP) && s.OnlyLocal {
+		return fmt.Errorf("the transport must be auto for local-only transfers")
+	}
+	if mode == pakekey.ModeSPAKE2 && s.Curve != "" && !validCurve(s.Curve) {
+		return fmt.Errorf("unsupported curve %q", s.Curve)
+	}
+	if s.RelayPort < 0 || s.RelayPort > 65535-s.RelayTransfers || s.RelayTransfers < 0 || s.RelayTransfers > 64 {
+		return fmt.Errorf("invalid relay ports")
+	}
+	if s.StoreDownloads < 0 {
+		return fmt.Errorf("stored-transfer downloads must be positive")
+	}
+	if s.StoreExpiration != "" {
+		if _, err = storeapi.ParseExpiration(s.StoreExpiration, false); err != nil {
+			return fmt.Errorf("invalid stored-transfer lifetime: %w", err)
+		}
+	}
+	return nil
+}
+
+func validCurve(curve string) bool {
+	for _, c := range pake.AvailableCurves() {
+		if c == curve {
+			return true
+		}
+	}
+	return false
+}
+
+// relayPorts lists the relay's base port and transfer ports, like the CLI's
+// --port/--transfers.
+func relayPorts(s Settings) []string {
+	base, n := s.RelayPort, s.RelayTransfers
+	if base == 0 {
+		base = defaultRelayPort
+	}
+	if n == 0 {
+		n = defaultTransfers
+	}
+	ports := make([]string, n+1)
+	for i := range ports {
+		ports[i] = strconv.Itoa(base + i)
+	}
+	return ports
+}
+
+// usesProxy reports whether transfers must go through a configured proxy.
+// Tailcat's DERP data path does not use croc's proxy dialer.
+func usesProxy(s Settings) bool {
+	return strings.TrimSpace(s.Socks5) != "" || strings.TrimSpace(s.HttpProxy) != ""
+}
+
 // buildCrocOptions maps Settings onto croc.Options, mirroring the CLI wiring
-// in src/cli/cli.go. Relay ports follow the CLI default (base 9009, 4 transfer
-// ports).
+// in src/cli/cli.go (send and receive).
 func buildCrocOptions(s Settings, isSender bool) croc.Options {
+	mode, _ := pakekey.ParseMode(s.Pake)
+	curve := s.Curve
+	if mode != pakekey.ModeSPAKE2 || curve == "" {
+		// the CLI only applies a curve when SPAKE2 is chosen
+		curve = pakekey.DefaultCurve
+	}
 	opts := croc.Options{
 		IsSender:         isSender,
 		RelayAddress:     s.RelayAddress,
 		RelayAddress6:    s.RelayAddress6,
-		RelayPorts:       []string{"9009", "9010", "9011", "9012"},
+		RelayPorts:       relayPorts(s),
 		RelayPassword:    s.RelayPassword,
-		Curve:            s.Curve,
+		Curve:            curve,
+		PAKE:             mode,
 		HashAlgorithm:    s.HashAlgorithm,
 		OnlyLocal:        s.OnlyLocal,
 		DisableLocal:     s.DisableLocal,
+		NoMultiplexing:   s.NoMultiplexing,
+		MulticastAddress: s.Multicast,
 		NoCompress:       s.NoCompress,
 		Overwrite:        s.Overwrite,
+		Rename:           s.Rename,
+		Confirm:          s.Confirm,
 		ZipFolder:        s.ZipFolder,
+		GitIgnore:        s.GitIgnore,
 		Exclude:          splitExclude(s.Exclude),
+		ExcludeFile:      splitExcludeFile(s.ExcludeFile),
 		IP:               s.IP,
+		WebOrigin:        s.WebURL,
 		NoPrompt:         true,
 		DisableClipboard: true,
-		// Preserve desktop relay/proxy routing instead of starting Tailcat/DERP.
-		DisableTailcat: true,
+		NoUpdateCheck:    true,
+		Transport:        croc.TransportAuto,
+		// Tailcat's data path bypasses croc's proxy dialer, so a configured
+		// proxy keeps transfers on the relay like before.
+		DisableTailcat: usesProxy(s),
+	}
+	if isSender {
+		opts.Ask = s.Ask
+		if t, err := croc.ParseTransportMode(s.Transport); err == nil && !usesProxy(s) {
+			opts.Transport = t
+		}
+	}
+	if opts.MulticastAddress == "" {
+		opts.MulticastAddress = defaultMulticast
 	}
 	if validThrottle(s.ThrottleUpload) {
 		opts.ThrottleUpload = s.ThrottleUpload
@@ -166,11 +321,11 @@ func buildCrocOptions(s Settings, isSender bool) croc.Options {
 	if opts.RelayPassword == "" {
 		opts.RelayPassword = models.DEFAULT_PASSPHRASE
 	}
-	if opts.Curve == "" {
-		opts.Curve = "p256"
-	}
 	if opts.HashAlgorithm == "" {
 		opts.HashAlgorithm = "xxhash"
+	}
+	if opts.WebOrigin == "" {
+		opts.WebOrigin = defaultWebURL
 	}
 	// same relay selection logic as the CLI: a custom relay disables the
 	// counterpart address of the other IP family
@@ -180,4 +335,16 @@ func buildCrocOptions(s Settings, isSender bool) croc.Options {
 		opts.RelayAddress = ""
 	}
 	return opts
+}
+
+// splitExcludeFile normalizes --exclude-file paths like the CLI.
+func splitExcludeFile(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		p = utils.NormalizeRelativePath(strings.TrimSpace(p))
+		if p != "" && p != "." {
+			out = append(out, p)
+		}
+	}
+	return out
 }

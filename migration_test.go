@@ -139,19 +139,21 @@ func TestCancelWhileAcceptPromptOpen(t *testing.T) {
 	}
 }
 
-func TestDesktopKeepsRelayAndLANTransport(t *testing.T) {
+func TestDesktopTransportFollowsCLI(t *testing.T) {
 	for _, sender := range []bool{false, true} {
-		for _, local := range []bool{false, true} {
+		for _, proxy := range []string{"", "127.0.0.1:1080"} {
 			settings := defaultSettings()
-			settings.OnlyLocal = local
+			settings.Socks5 = proxy
 			opts := buildCrocOptions(settings, sender)
-			if !opts.DisableTailcat {
-				t.Fatal("desktop must not silently change configured network routing")
+			// Tailcat's data path bypasses croc's proxy dialer, so a proxy keeps
+			// transfers on the relay; otherwise the desktop negotiates like the CLI.
+			if opts.DisableTailcat != (proxy != "") || opts.Transport != "auto" {
+				t.Fatalf("sender=%v proxy=%q: DisableTailcat=%v transport=%v", sender, proxy, opts.DisableTailcat, opts.Transport)
 			}
 			opts.SharedSecret = "1234-test-code"
 			client, err := croc.New(opts)
 			if err != nil {
-				t.Fatalf("desktop options rejected for sender=%v local=%v: %v", sender, local, err)
+				t.Fatalf("desktop options rejected for sender=%v proxy=%q: %v", sender, proxy, err)
 			}
 			client.Cancel()
 		}

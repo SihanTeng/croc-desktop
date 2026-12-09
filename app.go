@@ -11,8 +11,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/denisbrodbeck/machineid"
+	crocli "github.com/schollz/croc/v11/src/cli"
 	"github.com/schollz/croc/v11/src/croc"
-	"github.com/schollz/croc/v11/src/utils"
+	"github.com/schollz/croc/v11/src/storeclient"
 	"github.com/skip2/go-qrcode"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -126,10 +128,16 @@ func (a *App) GetDefaultDownloadDir() (string, error) {
 // StartSend begins sending the given files/folders and returns the code
 // phrase the recipient should enter.
 func (a *App) StartSend(paths []string) (string, error) {
+	return a.StartSendWithCode(paths, "")
+}
+
+// StartSendWithCode sends with a custom code phrase (croc send --code); an
+// empty code is generated like the CLI's.
+func (a *App) StartSendWithCode(paths []string, code string) (string, error) {
 	if len(paths) == 0 {
 		return "", fmt.Errorf("no files selected")
 	}
-	return a.startSend(paths, "", nil)
+	return a.startSend(paths, "", code, nil)
 }
 
 const maxTextTransferBytes = 1 << 20
@@ -137,6 +145,11 @@ const maxTextTransferBytes = 1 << 20
 // StartSendText sends a text snippet; it is wrapped in a temp file, matching
 // the CLI's --text behavior.
 func (a *App) StartSendText(text string) (string, error) {
+	return a.StartSendTextWithCode(text, "")
+}
+
+// StartSendTextWithCode sends text with a custom code phrase.
+func (a *App) StartSendTextWithCode(text, code string) (string, error) {
 	if strings.TrimSpace(text) == "" {
 		return "", fmt.Errorf("no text to send")
 	}
@@ -157,45 +170,63 @@ func (a *App) StartSendText(text string) (string, error) {
 		return "", err
 	}
 	cleanup := func() { _ = os.Remove(f.Name()) }
-	code, err := a.startSend([]string{f.Name()}, text, cleanup)
+	code, err = a.startSend([]string{f.Name()}, text, code, cleanup)
 	if err != nil {
 		cleanup()
 	}
 	return code, err
 }
 
-func (a *App) startSend(paths []string, sendText string, cleanup func()) (string, error) {
+// minCodeLength is the CLI's minimum custom code length.
+const minCodeLength = 6
+
+func (a *App) startSend(paths []string, sendText, code string, cleanup func()) (string, error) {
+	code = strings.TrimSpace(code)
+	if code != "" && len(code) < minCodeLength {
+		return "", fmt.Errorf("code is too short (must be at least %d characters)", minCodeLength)
+	}
 	ctx, err := a.tm.tryStart(true)
 	if err != nil {
 		return "", err
 	}
 	a.settingsMu.Lock()
-	opts := buildCrocOptions(a.settings, true)
-	ctx = withProxySettings(ctx, a.settings)
+	settings := a.settings
 	a.settingsMu.Unlock()
-	opts.SharedSecret = utils.GetRandomName()
+	opts := buildCrocOptions(settings, true)
+	ctx = withProxySettings(ctx, settings)
+	opts.SharedSecret = code
 	opts.SendingText = sendText != ""
+	opts.VerifySAS = a.tm.verifySAS
+	opts.Exclude = crocli.NormalizeExclusions(opts.Exclude)
 
-	// Folders are zipped here rather than by croc, which would write the
-	// archive into the (often read-only) working directory.
 	var zipped *zippedSend
-	if opts.ZipFolder {
-		if paths, zipped, err = zipFoldersForSend(ctx, paths, opts.Exclude); err != nil {
-			a.tm.reset()
-			a.logError("transfer", "send failed to start: %s", err)
-			return "", err
-		}
-	}
 	fail := func(err error) (string, error) {
 		zipped.cleanup()
 		a.tm.reset()
 		a.logError("transfer", "send failed to start: %s", err)
 		return "", err
 	}
-	filesInfo, emptyFolders, totalFolders, err := croc.GetFilesInfoWithExactExclusionsContext(ctx, paths, false, false, opts.Exclude, nil)
+	if opts.Transport, _, err = croc.ResolveTransportMode(string(opts.Transport)); err != nil {
+		return fail(err)
+	}
+	// Code and relay: the default relays map each code to a relay from the
+	// public relay directory, exactly as croc send does.
+	generatedPublicCode, err := crocli.PrepareSend(ctx, &opts, settings.Letters)
+	if err != nil {
+		return fail(fmt.Errorf("could not prepare the code: %w", err))
+	}
+	// Folders are zipped here rather than by croc, which would write the
+	// archive into the (often read-only) working directory.
+	if opts.ZipFolder {
+		if paths, zipped, err = zipFoldersForSend(ctx, paths, opts.Exclude, opts.ExcludeFile); err != nil {
+			return fail(err)
+		}
+	}
+	filesInfo, emptyFolders, totalFolders, err := croc.GetFilesInfoWithExactExclusionsContext(ctx, paths, false, opts.GitIgnore, opts.Exclude, opts.ExcludeFile)
 	if err != nil {
 		return fail(err)
 	}
+	filesInfo, emptyFolders, totalFolders = crocli.ApplyExclusions(filesInfo, emptyFolders, totalFolders, opts.Exclude)
 	if zipped != nil {
 		zipped.markArchives(filesInfo)
 	}
@@ -225,13 +256,16 @@ func (a *App) startSend(paths []string, sendText string, cleanup func()) (string
 	}
 	cr.SetHooks(a.tm.hooks())
 	a.tm.setClient(cr)
+	flags, webURL := cr.ReceiveInstructions()
+	a.tm.setShare(shareInfo{Code: opts.SharedSecret, Command: "croc " + flags + opts.SharedSecret, WebURL: webURL})
 	if opts.SendingText {
-		a.logInfo("transfer", "sending text, code %s", opts.SharedSecret)
+		a.logInfo("transfer", "sending text, code %s via %s", opts.SharedSecret, describeRoute(opts))
 	} else {
-		a.logInfo("transfer", "sending %d item(s), code %s", len(paths), opts.SharedSecret)
+		a.logInfo("transfer", "sending %d item(s), code %s via %s", len(paths), opts.SharedSecret, describeRoute(opts))
 	}
 	go func() {
 		err := cr.Send(filesInfo, emptyFolders, totalFolders)
+		crocli.SendFinished(generatedPublicCode, err)
 		zipped.cleanup()
 		if cleanup != nil {
 			cleanup()
@@ -241,25 +275,38 @@ func (a *App) startSend(paths []string, sendText string, cleanup func()) (string
 	return opts.SharedSecret, nil
 }
 
-// StartReceive connects with the given code phrase and receives into outDir.
-// Progress and prompts arrive as events.
+// describeRoute names the relay and transport for the log.
+func describeRoute(o croc.Options) string {
+	relay := o.RelayAddress
+	if relay == "" {
+		relay = o.RelayAddress6
+	}
+	if o.OnlyLocal {
+		relay = "local network"
+	}
+	return fmt.Sprintf("%s (transport %s)", relay, o.Transport)
+}
+
+// GetShareInfo returns the receive instructions of the running send.
+func (a *App) GetShareInfo() *shareInfo {
+	return a.tm.currentShare()
+}
+
+// StartReceive connects with the given code phrase, receive link or stored
+// transfer token and receives into outDir. Progress and prompts arrive as
+// events.
 func (a *App) StartReceive(code string, outDir string) error {
 	code = strings.TrimSpace(code)
-	if len(code) < 6 {
-		return fmt.Errorf("code is too short (must be at least 6 characters)")
+	if storeclient.IsStoredValue(code) {
+		return a.startStoredReceive(code, outDir)
 	}
-	if outDir == "" {
-		var err error
-		outDir, err = a.GetDefaultDownloadDir()
-		if err != nil {
-			return err
-		}
-	}
-	absDir, err := filepath.Abs(outDir)
-	if err != nil {
+	if linkCode, err := crocli.ReceiveLinkCode(code); err != nil {
 		return err
+	} else if linkCode == "" && len(code) < minCodeLength {
+		return fmt.Errorf("code is too short (must be at least %d characters)", minCodeLength)
 	}
-	if err := os.MkdirAll(absDir, 0o755); err != nil {
+	absDir, err := a.prepareReceiveDir(outDir)
+	if err != nil {
 		return err
 	}
 	ctx, err := a.tm.tryStart(false)
@@ -267,29 +314,53 @@ func (a *App) StartReceive(code string, outDir string) error {
 		return err
 	}
 	a.settingsMu.Lock()
-	opts := buildCrocOptions(a.settings, false)
-	ctx = withProxySettings(ctx, a.settings)
+	settings := a.settings
 	a.settingsMu.Unlock()
+	opts := buildCrocOptions(settings, false)
+	ctx = withProxySettings(ctx, settings)
 	opts.SharedSecret = code
+	opts.VerifySAS = a.tm.verifySAS
 	// croc resolves every receive path against OutDir. Never chdir: the
 	// AppImage's WebKit finds its helper programs relative to the working
 	// directory (packaging/linux/build-appimage.sh).
 	opts.OutDir = absDir
 
-	cr, err := croc.NewCtx(ctx, opts)
-	if err != nil {
+	fail := func(err error) error {
 		a.tm.reset()
 		a.logError("transfer", "receive failed to start: %s", err)
 		return err
 	}
+	// Receive links and the public relay directory, as croc receive does.
+	if err = crocli.PrepareReceive(ctx, &opts); err != nil {
+		return fail(err)
+	}
+	cr, err := croc.NewCtx(ctx, opts)
+	if err != nil {
+		return fail(err)
+	}
 	cr.SetHooks(a.tm.hooks())
 	a.tm.setClient(cr)
 	a.tm.setReceiveDir(absDir)
-	a.logInfo("transfer", "receiving with code %s into %s", code, absDir)
+	a.logInfo("transfer", "receiving with code %s into %s via %s", opts.SharedSecret, absDir, describeRoute(opts))
 	go func() {
 		a.tm.finish(cr.Receive())
 	}()
 	return nil
+}
+
+// prepareReceiveDir resolves and creates the receive folder.
+func (a *App) prepareReceiveDir(outDir string) (string, error) {
+	if outDir == "" {
+		var err error
+		if outDir, err = a.GetDefaultDownloadDir(); err != nil {
+			return "", err
+		}
+	}
+	absDir, err := filepath.Abs(outDir)
+	if err != nil {
+		return "", err
+	}
+	return absDir, os.MkdirAll(absDir, 0o755)
 }
 
 func (a *App) CancelTransfer() {
@@ -311,6 +382,25 @@ func (a *App) RespondAccept(accept bool) {
 
 func (a *App) RespondOverwrite(overwrite bool) {
 	a.tm.respondOverwrite(overwrite)
+}
+
+// RespondSAS answers whether both people see the same verification words.
+func (a *App) RespondSAS(match bool) {
+	a.tm.respondSAS(match)
+}
+
+// RespondConfirm answers the Ask prompt to send to a recipient machine.
+func (a *App) RespondConfirm(send bool) {
+	a.tm.respondConfirm(send)
+}
+
+// GetMachineID returns this machine's croc ID, which peers see with --ask.
+func (a *App) GetMachineID() string {
+	id, err := machineid.ID()
+	if err != nil {
+		return ""
+	}
+	return id
 }
 
 // GetQrPng returns a base64-encoded PNG QR code for the given text.
@@ -385,9 +475,10 @@ func (a *App) GetSettings() Settings {
 }
 
 func (a *App) SaveSettings(s Settings) error {
-	if !validThrottle(s.ThrottleUpload) {
-		return fmt.Errorf("invalid upload limit %q — use a number with an optional k/m/g suffix, e.g. 500k or 2m", s.ThrottleUpload)
+	if err := validateSettings(s); err != nil {
+		return err
 	}
+	s.Version = settingsVersion
 	if err := saveSettings(s); err != nil {
 		return err
 	}

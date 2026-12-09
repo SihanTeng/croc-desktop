@@ -72,25 +72,106 @@ export class SavedCode {
 
 /**
  * Settings holds the user-configurable options shown in the Settings view.
- * It maps onto croc.Options; see buildCrocOptions.
+ * It maps onto croc.Options; see buildCrocOptions. Field names follow the
+ * CLI flags they mirror.
  */
 export class Settings {
+    /**
+     * Version is the settings schema; see migrateSettings.
+     */
+    "version": number;
     "relayAddress": string;
     "relayAddress6": string;
     "relayPassword": string;
+
+    /**
+     * --port
+     */
+    "relayPort": number;
+
+    /**
+     * --transfers
+     */
+    "relayTransfers": number;
+
+    /**
+     * --pake: auto | pq | spake2
+     */
+    "pake": string;
+
+    /**
+     * --curve, used with pake spake2
+     */
     "curve": string;
     "hashAlgorithm": string;
+
+    /**
+     * --transport: auto | derp | relay
+     */
+    "transport": string;
     "onlyLocal": boolean;
     "disableLocal": boolean;
+
+    /**
+     * --no-multi
+     */
+    "noMultiplexing": boolean;
+
+    /**
+     * --multicast
+     */
+    "multicast": string;
     "noCompress": boolean;
     "overwrite": boolean;
+
+    /**
+     * --rename
+     */
+    "rename": boolean;
+
+    /**
+     * --confirm: compare verification words
+     */
+    "confirm": boolean;
+
+    /**
+     * --ask: confirm the recipient's machine
+     */
+    "ask": boolean;
+
+    /**
+     * --letters codes
+     */
+    "letters": boolean;
     "downloadDir": string;
     "socks5": string;
     "httpProxy": string;
     "zipFolder": boolean;
+
+    /**
+     * --git
+     */
+    "gitIgnore": boolean;
     "exclude": string;
+
+    /**
+     * --exclude-file
+     */
+    "excludeFile": string;
     "throttleUpload": string;
     "ip": string;
+
+    /**
+     * --web-url
+     */
+    "webUrl": string;
+
+    /**
+     * Stored transfers (croc send --store)
+     */
+    "storeUrl": string;
+    "storeDownloads": number;
+    "storeExpiration": string;
 
     /**
      * system | light | dark
@@ -105,6 +186,9 @@ export class Settings {
 
     /** Creates a new Settings instance. */
     constructor($$source: Partial<Settings> = {}) {
+        if (!("version" in $$source)) {
+            this["version"] = 0;
+        }
         if (!("relayAddress" in $$source)) {
             this["relayAddress"] = "";
         }
@@ -114,11 +198,23 @@ export class Settings {
         if (!("relayPassword" in $$source)) {
             this["relayPassword"] = "";
         }
+        if (!("relayPort" in $$source)) {
+            this["relayPort"] = 0;
+        }
+        if (!("relayTransfers" in $$source)) {
+            this["relayTransfers"] = 0;
+        }
+        if (!("pake" in $$source)) {
+            this["pake"] = "";
+        }
         if (!("curve" in $$source)) {
             this["curve"] = "";
         }
         if (!("hashAlgorithm" in $$source)) {
             this["hashAlgorithm"] = "";
+        }
+        if (!("transport" in $$source)) {
+            this["transport"] = "";
         }
         if (!("onlyLocal" in $$source)) {
             this["onlyLocal"] = false;
@@ -126,11 +222,29 @@ export class Settings {
         if (!("disableLocal" in $$source)) {
             this["disableLocal"] = false;
         }
+        if (!("noMultiplexing" in $$source)) {
+            this["noMultiplexing"] = false;
+        }
+        if (!("multicast" in $$source)) {
+            this["multicast"] = "";
+        }
         if (!("noCompress" in $$source)) {
             this["noCompress"] = false;
         }
         if (!("overwrite" in $$source)) {
             this["overwrite"] = false;
+        }
+        if (!("rename" in $$source)) {
+            this["rename"] = false;
+        }
+        if (!("confirm" in $$source)) {
+            this["confirm"] = false;
+        }
+        if (!("ask" in $$source)) {
+            this["ask"] = false;
+        }
+        if (!("letters" in $$source)) {
+            this["letters"] = false;
         }
         if (!("downloadDir" in $$source)) {
             this["downloadDir"] = "";
@@ -144,14 +258,32 @@ export class Settings {
         if (!("zipFolder" in $$source)) {
             this["zipFolder"] = false;
         }
+        if (!("gitIgnore" in $$source)) {
+            this["gitIgnore"] = false;
+        }
         if (!("exclude" in $$source)) {
             this["exclude"] = "";
+        }
+        if (!("excludeFile" in $$source)) {
+            this["excludeFile"] = "";
         }
         if (!("throttleUpload" in $$source)) {
             this["throttleUpload"] = "";
         }
         if (!("ip" in $$source)) {
             this["ip"] = "";
+        }
+        if (!("webUrl" in $$source)) {
+            this["webUrl"] = "";
+        }
+        if (!("storeUrl" in $$source)) {
+            this["storeUrl"] = "";
+        }
+        if (!("storeDownloads" in $$source)) {
+            this["storeDownloads"] = 0;
+        }
+        if (!("storeExpiration" in $$source)) {
+            this["storeExpiration"] = "";
         }
         if (!("theme" in $$source)) {
             this["theme"] = "";
@@ -167,10 +299,10 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField18_0 = $$createType1;
+        const $$createField35_0 = $$createType1;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("savedCodes" in $$parsedSource) {
-            $$parsedSource["savedCodes"] = $$createField18_0($$parsedSource["savedCodes"]);
+            $$parsedSource["savedCodes"] = $$createField35_0($$parsedSource["savedCodes"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -335,6 +467,35 @@ export class relayState {
             $$parsedSource["ports"] = $$createField1_0($$parsedSource["ports"]);
         }
         return new relayState($$parsedSource as Partial<relayState>);
+    }
+}
+
+/**
+ * shareInfo is what croc send prints for the recipient.
+ */
+export class shareInfo {
+    "code": string;
+    "command": string;
+    "webUrl"?: string;
+
+    /** Creates a new shareInfo instance. */
+    constructor($$source: Partial<shareInfo> = {}) {
+        if (!("code" in $$source)) {
+            this["code"] = "";
+        }
+        if (!("command" in $$source)) {
+            this["command"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new shareInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): shareInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new shareInfo($$parsedSource as Partial<shareInfo>);
     }
 }
 

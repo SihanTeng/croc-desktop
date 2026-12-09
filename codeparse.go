@@ -5,6 +5,9 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	crocli "github.com/schollz/croc/v11/src/cli"
+	"github.com/schollz/croc/v11/src/storeclient"
 )
 
 // codeToken matches a code phrase embedded in a larger paste: hyphenated
@@ -26,7 +29,15 @@ func normalizeCodeInput(input string) (string, error) {
 	if s == "" {
 		return "", fmt.Errorf("no code given")
 	}
-	// share links carry the code as a query parameter
+	// stored-transfer tokens and links are kept whole
+	if storeclient.IsStoredValue(s) {
+		return s, nil
+	}
+	// receive links keep their relay hint: croc receive applies them whole
+	if code, err := crocli.ReceiveLinkCode(s); err == nil && code != "" {
+		return s, nil
+	}
+	// other share links carry the code as a query parameter
 	if strings.Contains(s, "://") {
 		u, err := url.Parse(s)
 		if err == nil {

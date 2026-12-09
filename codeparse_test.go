@@ -15,7 +15,11 @@ func TestNormalizeCodeInput(t *testing.T) {
 		{"linux hint unquoted", `CROC_SECRET=4523-ivan-twist-order croc`, "4523-ivan-twist-order"},
 		{"windows hint", "croc 4523-ivan-twist-order", "4523-ivan-twist-order"},
 		{"command with flags", "croc --relay croc.example.com:9009 4523-ivan-twist-order", "4523-ivan-twist-order"},
-		{"share link", "https://getcroc.com/?code=4523-ivan-twist-order&relay=croc.schollz.com:9009", "4523-ivan-twist-order"},
+		// receive links stay whole so croc can apply their relay hint
+		{"receive link", "https://getcroc.com/?code=4523-ivan-twist-order&relay=croc.schollz.com:9009", "https://getcroc.com/?code=4523-ivan-twist-order&relay=croc.schollz.com:9009"},
+		// any web client origin (croc --web-url) can carry a receive link
+		{"self-hosted receive link", "https://croc.example.com/?code=4523-ivan-twist-order", "https://croc.example.com/?code=4523-ivan-twist-order"},
+		{"stored token", "croc-store-v1.abc", "croc-store-v1.abc"},
 		{"share link path style ignored", "https://example.com/download", ""},
 		{"empty", "   ", ""},
 		{"two bare words", "hello world", ""},

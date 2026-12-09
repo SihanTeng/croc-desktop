@@ -13,6 +13,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as cli$0 from "../github.com/schollz/croc/v11/src/cli/models.js";
+
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
 export function CancelTransfer(): $CancellablePromise<void> {
@@ -90,6 +94,13 @@ export function GetLogs(): $CancellablePromise<$models.logEntry[]> {
 }
 
 /**
+ * GetMachineID returns this machine's croc ID, which peers see with --ask.
+ */
+export function GetMachineID(): $CancellablePromise<string> {
+    return $Call.ByID(2990702321);
+}
+
+/**
  * GetQrPng returns a base64-encoded PNG QR code for the given text.
  */
 export function GetQrPng(text: string): $CancellablePromise<string> {
@@ -105,6 +116,25 @@ export function GetRelayState(): $CancellablePromise<$models.relayState> {
 export function GetSettings(): $CancellablePromise<$models.Settings> {
     return $Call.ByID(2554697378).then(($result: any) => {
         return $$createType6($result);
+    });
+}
+
+/**
+ * GetShareInfo returns the receive instructions of the running send.
+ */
+export function GetShareInfo(): $CancellablePromise<$models.shareInfo | null> {
+    return $Call.ByID(1736681014).then(($result: any) => {
+        return $$createType8($result);
+    });
+}
+
+/**
+ * GetStoredTransfers lists this machine's unexpired uploads that can still
+ * be revoked (shared with the croc CLI).
+ */
+export function GetStoredTransfers(): $CancellablePromise<cli$0.StoreReceipt[]> {
+    return $Call.ByID(231880108).then(($result: any) => {
+        return $$createType10($result);
     });
 }
 
@@ -130,7 +160,7 @@ export function NormalizeCode(input: string): $CancellablePromise<string> {
  */
 export function PathsIsDir(paths: string[]): $CancellablePromise<string[]> {
     return $Call.ByID(2780421882, paths).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType11($result);
     });
 }
 
@@ -140,7 +170,7 @@ export function PickDirectory(): $CancellablePromise<string> {
 
 export function PickFiles(): $CancellablePromise<string[]> {
     return $Call.ByID(4162647679).then(($result: any) => {
-        return $$createType7($result);
+        return $$createType11($result);
     });
 }
 
@@ -155,8 +185,29 @@ export function RespondAccept(accept: boolean): $CancellablePromise<void> {
     return $Call.ByID(3466043470, accept);
 }
 
+/**
+ * RespondConfirm answers the Ask prompt to send to a recipient machine.
+ */
+export function RespondConfirm(send: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1608603854, send);
+}
+
 export function RespondOverwrite(overwrite: boolean): $CancellablePromise<void> {
     return $Call.ByID(291544723, overwrite);
+}
+
+/**
+ * RespondSAS answers whether both people see the same verification words.
+ */
+export function RespondSAS(match: boolean): $CancellablePromise<void> {
+    return $Call.ByID(3534854275, match);
+}
+
+/**
+ * RevokeStoredTransfer deletes an upload before it is downloaded.
+ */
+export function RevokeStoredTransfer(id: string): $CancellablePromise<void> {
+    return $Call.ByID(130252275, id);
 }
 
 export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
@@ -164,8 +215,9 @@ export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
 }
 
 /**
- * StartReceive connects with the given code phrase and receives into outDir.
- * Progress and prompts arrive as events.
+ * StartReceive connects with the given code phrase, receive link or stored
+ * transfer token and receives into outDir. Progress and prompts arrive as
+ * events.
  */
 export function StartReceive(code: string, outDir: string): $CancellablePromise<void> {
     return $Call.ByID(3272686060, code, outDir);
@@ -191,6 +243,29 @@ export function StartSendText(text: string): $CancellablePromise<string> {
     return $Call.ByID(3419514034, text);
 }
 
+/**
+ * StartSendTextWithCode sends text with a custom code phrase.
+ */
+export function StartSendTextWithCode(text: string, code: string): $CancellablePromise<string> {
+    return $Call.ByID(268382435, text, code);
+}
+
+/**
+ * StartSendWithCode sends with a custom code phrase (croc send --code); an
+ * empty code is generated like the CLI's.
+ */
+export function StartSendWithCode(paths: string[], code: string): $CancellablePromise<string> {
+    return $Call.ByID(3852392548, paths, code);
+}
+
+/**
+ * StartStoredSend encrypts and uploads regular files as a stored transfer.
+ * The share link and token arrive in a transfer:stored event.
+ */
+export function StartStoredSend(paths: string[]): $CancellablePromise<void> {
+    return $Call.ByID(3284426690, paths);
+}
+
 export function StopRelay(): $CancellablePromise<void> {
     return $Call.ByID(2771655530);
 }
@@ -203,4 +278,8 @@ const $$createType3 = $models.logEntry.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $models.relayState.createFrom;
 const $$createType6 = $models.Settings.createFrom;
-const $$createType7 = $Create.Array($Create.Any);
+const $$createType7 = $models.shareInfo.createFrom;
+const $$createType8 = $Create.Nullable($$createType7);
+const $$createType9 = cli$0.StoreReceipt.createFrom;
+const $$createType10 = $Create.Array($$createType9);
+const $$createType11 = $Create.Array($Create.Any);

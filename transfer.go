@@ -20,7 +20,28 @@ const (
 	eventOverwrite = "transfer:overwrite" // overwritePayload
 	eventDone      = "transfer:done"      // donePayload
 	eventError     = "transfer:error"     // string
+	eventSAS       = "transfer:sas"       // sasPayload: compare verification words
+	eventConfirm   = "transfer:confirm"   // confirmPayload: sender --ask prompt
+	eventShare     = "transfer:share"     // shareInfo: how the recipient receives
+	eventStored    = "transfer:stored"    // storedResult: stored upload finished
 )
+
+// sasPayload carries croc's two verification words (--confirm).
+type sasPayload struct {
+	Words [2]string `json:"words"`
+}
+
+// confirmPayload asks the sender to approve a recipient machine (--ask).
+type confirmPayload struct {
+	MachineID string `json:"machineId"`
+}
+
+// shareInfo is what croc send prints for the recipient.
+type shareInfo struct {
+	Code    string `json:"code"`
+	Command string `json:"command"`
+	WebURL  string `json:"webUrl,omitempty"`
+}
 
 type fileEntry struct {
 	Name   string `json:"name"`
@@ -77,6 +98,9 @@ type transferManager struct {
 
 	acceptChan    chan bool
 	overwriteChan chan bool
+	sasChan       chan bool
+	confirmChan   chan bool
+	share         *shareInfo
 
 	receivedText *string
 	lastAccept   *acceptPayload
@@ -128,6 +152,9 @@ func (t *transferManager) tryStart(isSender bool) (context.Context, error) {
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	t.acceptChan = make(chan bool, 1)
 	t.overwriteChan = make(chan bool, 1)
+	t.sasChan = make(chan bool, 1)
+	t.confirmChan = make(chan bool, 1)
+	t.share = nil
 	if t.logger != nil {
 		dir := "receive"
 		if isSender {
@@ -387,6 +414,75 @@ func (t *transferManager) respondOverwrite(ok bool) {
 	}
 }
 
+// respond delivers a prompt answer without blocking.
+func (t *transferManager) respond(ch func() chan bool, ok bool) {
+	t.mu.Lock()
+	c := ch()
+	t.mu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case c <- ok:
+	default:
+	}
+}
+
+func (t *transferManager) respondSAS(ok bool) {
+	if t.logger != nil {
+		t.logger.log(levelInfo, "transfer", "verification words confirmed: %v", ok)
+	}
+	t.respond(func() chan bool { return t.sasChan }, ok)
+}
+
+func (t *transferManager) respondConfirm(ok bool) {
+	t.respond(func() chan bool { return t.confirmChan }, ok)
+}
+
+// ask emits a prompt and waits for its answer or the transfer's end.
+func (t *transferManager) ask(event string, payload any, ch func() chan bool) (bool, error) {
+	t.mu.Lock()
+	c := ch()
+	ctx := t.ctx
+	t.mu.Unlock()
+	if c == nil || ctx == nil {
+		return false, fmt.Errorf("no transfer in progress")
+	}
+	t.emitEvent(event, payload)
+	select {
+	case ok := <-c:
+		return ok, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+// verifySAS is croc.Options.VerifySAS: the user compares the two words with
+// the other person, as the CLI does for --confirm.
+func (t *transferManager) verifySAS(ctx context.Context, challenge croc.SASChallenge) (bool, error) {
+	if t.logger != nil {
+		t.logger.log(levelInfo, "transfer", "comparing verification words")
+	}
+	ok, err := t.ask(eventSAS, sasPayload{Words: challenge.Words}, func() chan bool { return t.sasChan })
+	if err == nil {
+		err = ctx.Err()
+	}
+	return ok, err
+}
+
+func (t *transferManager) setShare(info shareInfo) {
+	t.mu.Lock()
+	t.share = &info
+	t.mu.Unlock()
+	t.emitEvent(eventShare, info)
+}
+
+func (t *transferManager) currentShare() *shareInfo {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.share
+}
+
 func (t *transferManager) setReceiveDir(dir string) {
 	t.mu.Lock()
 	t.receiveDir = dir
@@ -464,8 +560,17 @@ func (t *transferManager) hooks() *croc.Hooks {
 				return false
 			}
 		},
-		// the GUI user explicitly initiated the send, so no extra confirmation
-		OnConfirmSendToPeer: func(machineID string) bool { return true },
+		// only asked with the Ask setting (--ask): approve the recipient machine
+		OnConfirmSendToPeer: func(machineID string) bool {
+			ok, _ := t.ask(eventConfirm, confirmPayload{MachineID: machineID}, func() chan bool { return t.confirmChan })
+			if !ok {
+				// croc ends a refused send without an error
+				t.mu.Lock()
+				t.declined = true
+				t.mu.Unlock()
+			}
+			return ok
+		},
 	}
 }
 

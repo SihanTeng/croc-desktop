@@ -21,7 +21,7 @@ type zippedSend struct {
 
 // zipFoldersForSend replaces each folder in paths with a zip of it. Other
 // paths are returned unchanged. The caller must call cleanup.
-func zipFoldersForSend(ctx context.Context, paths []string, exclusions []string) ([]string, *zippedSend, error) {
+func zipFoldersForSend(ctx context.Context, paths, exclusions, exactExclusions []string) ([]string, *zippedSend, error) {
 	z := &zippedSend{sources: map[string]string{}}
 	out := make([]string, 0, len(paths))
 	for i, p := range paths {
@@ -48,7 +48,7 @@ func zipFoldersForSend(ctx context.Context, paths []string, exclusions []string)
 			return nil, nil, err
 		}
 		dest := filepath.Join(itemDir, zipArchiveName(abs))
-		if err = utils.ZipDirectoryWithExactExclusionsContext(ctx, dest, abs, nil, exclusions, nil); err != nil {
+		if err = utils.ZipDirectoryWithExactExclusionsContext(ctx, dest, abs, nil, exclusions, exactExclusions); err != nil {
 			z.cleanup()
 			return nil, nil, err
 		}

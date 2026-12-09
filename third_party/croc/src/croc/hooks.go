@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
 	"github.com/schollz/croc/v11/src/receivefs"
 	"github.com/schollz/croc/v11/src/utils"
 	"github.com/schollz/progressbar/v3"
@@ -177,4 +178,31 @@ func (c *Client) textReceiveName() (string, error) {
 	}
 	_ = f.Close()
 	return path.Base(name), nil
+}
+
+// ReceiveInstructions returns what croc send prints for the recipient: the CLI
+// flags to put before the code, and the web receive link ("" for DERP-only
+// transfers). Call after the options are final.
+func (c *Client) ReceiveInstructions() (flags, webURL string) {
+	b := &strings.Builder{}
+	if !c.Options.PublicRelay && c.Options.RelayAddress != models.DEFAULT_RELAY && !c.Options.OnlyLocal {
+		b.WriteString("--relay " + shellQuote(c.Options.RelayAddress) + " ")
+	}
+	if c.Options.RelayPassword != models.DEFAULT_PASSPHRASE {
+		b.WriteString("--pass " + shellQuote(c.Options.RelayPassword) + " ")
+	}
+	if c.Options.PAKE == pakekey.ModePQ {
+		b.WriteString("--pake pq ")
+	}
+	if c.Options.Transport != TransportDERP {
+		relayHint := c.Options.RelayAddress
+		if c.Options.PublicRelay {
+			relayHint = ""
+		}
+		webURL = webReceiveURL(c.Options.WebOrigin, c.Options.SharedSecret, relayHint)
+		if c.Options.PAKE == pakekey.ModePQ {
+			webURL += "&pake=pq"
+		}
+	}
+	return b.String(), webURL
 }

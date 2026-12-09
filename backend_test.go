@@ -67,19 +67,41 @@ func waitForPort(port string, timeout time.Duration) error {
 
 // eventLog captures emitted frontend events in place of the Wails runtime.
 type eventLog struct {
-	mu       sync.Mutex
-	events   []string
-	done     chan donePayload
-	errs     chan string
-	states   chan string
-	onAccept func()
+	mu        sync.Mutex
+	events    []string
+	last      map[string]interface{}
+	done      chan donePayload
+	errs      chan string
+	states    chan string
+	onAccept  func()
+	onSAS     func(sasPayload)
+	onConfirm func(confirmPayload)
+}
+
+// payload returns the data of the most recent event of that name.
+func (l *eventLog) payload(event string) interface{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.last[event]
 }
 
 func (l *eventLog) emit(event string, data interface{}) {
 	l.mu.Lock()
 	l.events = append(l.events, event)
+	if l.last == nil {
+		l.last = map[string]interface{}{}
+	}
+	l.last[event] = data
 	l.mu.Unlock()
 	switch event {
+	case eventSAS:
+		if p, ok := data.(sasPayload); ok && l.onSAS != nil {
+			go l.onSAS(p)
+		}
+	case eventConfirm:
+		if p, ok := data.(confirmPayload); ok && l.onConfirm != nil {
+			go l.onConfirm(p)
+		}
 	case eventDone:
 		if p, ok := data.(donePayload); ok {
 			l.done <- p

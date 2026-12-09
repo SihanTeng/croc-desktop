@@ -10,6 +10,7 @@ import (
 
 	"github.com/schollz/croc/v11/src/comm"
 	"github.com/schollz/croc/v11/src/models"
+	"github.com/schollz/croc/v11/src/pakekey"
 )
 
 func TestSettingsRoundTrip(t *testing.T) {
@@ -17,7 +18,8 @@ func TestSettingsRoundTrip(t *testing.T) {
 
 	// missing file → defaults
 	s := loadSettings()
-	if s.RelayAddress != models.DEFAULT_RELAY || s.Curve != "p256" || s.HashAlgorithm != "xxhash" {
+	if s.RelayAddress != models.DEFAULT_RELAY || s.Curve != pakekey.DefaultCurve || s.Pake != "auto" ||
+		s.HashAlgorithm != "xxhash" || s.Version != settingsVersion || s.WebURL != "https://getcroc.com" {
 		t.Fatalf("unexpected defaults: %+v", s)
 	}
 
@@ -69,7 +71,7 @@ func TestBuildCrocOptions(t *testing.T) {
 	if opts.RelayPassword != models.DEFAULT_PASSPHRASE {
 		t.Errorf("relay password default: got %q", opts.RelayPassword)
 	}
-	if opts.Curve != "p256" || opts.HashAlgorithm != "xxhash" {
+	if opts.Curve != pakekey.DefaultCurve || opts.PAKE != pakekey.ModeAuto || opts.HashAlgorithm != "xxhash" {
 		t.Errorf("crypto defaults: got %q / %q", opts.Curve, opts.HashAlgorithm)
 	}
 	if !opts.IsSender || !opts.NoPrompt || !opts.DisableClipboard {
@@ -149,6 +151,69 @@ func TestValidThrottle(t *testing.T) {
 	for _, bad := range []string{"fast", "1.5m", "10 kb", "-5k", "k"} {
 		if validThrottle(bad) {
 			t.Errorf("validThrottle(%q) = true, want false", bad)
+		}
+	}
+}
+
+// Version 1 files stored the old p256 default for everyone; croc 11.7 uses
+// p384 and treats an explicit curve as a SPAKE2 choice.
+func TestSettingsMigratesV1Curve(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CROC_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "croc-desktop.json"), []byte(`{"curve":"p256","theme":"dark"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettings()
+	if s.Curve != pakekey.DefaultCurve || s.Version != settingsVersion || s.Theme != "dark" || s.StoreDownloads != 1 {
+		t.Fatalf("v1 settings not migrated: %+v", s)
+	}
+}
+
+func TestBuildCrocOptionsMirrorsCLIFlags(t *testing.T) {
+	s := defaultSettings()
+	s.Pake, s.Curve = "spake2", "p521"
+	s.RelayPort, s.RelayTransfers = 9100, 2
+	s.Rename, s.Confirm, s.Ask, s.GitIgnore, s.NoMultiplexing = true, true, true, true, true
+	s.ExcludeFile = "build/out.bin, ./node_modules ,"
+	s.Transport = "derp"
+	opts := buildCrocOptions(s, true)
+	if opts.PAKE != pakekey.ModeSPAKE2 || opts.Curve != "p521" {
+		t.Errorf("pake/curve = %v/%v", opts.PAKE, opts.Curve)
+	}
+	if !reflect.DeepEqual(opts.RelayPorts, []string{"9100", "9101", "9102"}) {
+		t.Errorf("ports = %v", opts.RelayPorts)
+	}
+	if !opts.Rename || !opts.Confirm || !opts.Ask || !opts.GitIgnore || !opts.NoMultiplexing || opts.Transport != "derp" {
+		t.Errorf("flags not wired: %+v", opts)
+	}
+	if !reflect.DeepEqual(opts.ExcludeFile, []string{"build/out.bin", "node_modules"}) {
+		t.Errorf("exclude-file = %v", opts.ExcludeFile)
+	}
+	// a curve alone does not opt out of post-quantum key exchange
+	s.Pake = "auto"
+	if opts = buildCrocOptions(s, false); opts.Curve != pakekey.DefaultCurve || opts.Ask || opts.Transport != "auto" {
+		t.Errorf("receiver options: curve %v ask %v transport %v", opts.Curve, opts.Ask, opts.Transport)
+	}
+}
+
+func TestValidateSettings(t *testing.T) {
+	ok := defaultSettings()
+	if err := validateSettings(ok); err != nil {
+		t.Fatalf("defaults rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*Settings){
+		"pake":             func(s *Settings) { s.Pake = "rsa" },
+		"transport":        func(s *Settings) { s.Transport = "carrier-pigeon" },
+		"overwrite+rename": func(s *Settings) { s.Overwrite, s.Rename = true, true },
+		"derp+proxy":       func(s *Settings) { s.Transport, s.Socks5 = "derp", "127.0.0.1:1080" },
+		"curve":            func(s *Settings) { s.Pake, s.Curve = "spake2", "p999" },
+		"expiration":       func(s *Settings) { s.StoreExpiration = "forever" },
+		"ports":            func(s *Settings) { s.RelayPort = 70000 },
+	} {
+		s := defaultSettings()
+		mutate(&s)
+		if validateSettings(s) == nil {
+			t.Errorf("%s: invalid settings accepted", name)
 		}
 	}
 }
