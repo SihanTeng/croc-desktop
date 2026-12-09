@@ -109,19 +109,15 @@ func cmdRecv(args []string) {
 	}
 	opts := baseOptions(false, *relay, *pass)
 	opts.SharedSecret = code
+	opts.OutDir = outDir
 	cr, err := croc.NewCtx(context.Background(), opts)
 	if err != nil {
-		fatal(err)
-	}
-	oldWd, _ := os.Getwd()
-	if err := os.Chdir(outDir); err != nil {
 		fatal(err)
 	}
 	fmt.Println("RECEIVER READY")
 	if err := cr.Receive(); err != nil {
 		fatal(err)
 	}
-	_ = os.Chdir(oldWd)
 	fmt.Println("RECEIVE OK")
 }
 

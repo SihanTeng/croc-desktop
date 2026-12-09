@@ -1,9 +1,9 @@
 {
   "module": "github.com/schollz/croc/v11",
-  "version": "v11.5.4",
-  "commit": "15a4577e56bf6bbad116576e448bd33120bd90c1",
-  "sum": "h1:PPm56ZlOzO2HYQnARoETX3aqQRinXDKvxROFt/yP0HQ=",
-  "go_mod_sum": "h1:82adowhzrBNRu0unwPlj72lzpv1dsNYwBSYA+lYGyW4=",
+  "version": "v11.7.2",
+  "commit": "b58e88b7ef34d6cc4549fa431653212916c54988",
+  "sum": "h1:A1Px3FLR+xy49VkknsZ3GmmHUdQLETJXcuSqGIQCufk=",
+  "go_mod_sum": "h1:HxYb0jLwPCXixBPk8NJBlu1TngUIdCpiEo0H5nMPOcg=",
   "included": [
     "src",
     "internal",

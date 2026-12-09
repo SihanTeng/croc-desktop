@@ -16,6 +16,7 @@ var assets embed.FS
 var appIcon []byte
 
 func main() {
+	ensureUsableStdio()
 	svc := NewApp()
 
 	opts := application.Options{

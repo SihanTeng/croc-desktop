@@ -116,20 +116,17 @@ tasks:
 
   create:appimage:
     summary: Creates an AppImage
-    dir: build/linux/appimage
+    # `wails3 generate appimage` leaves WebKit's helper programs at the build
+    # host's path, which breaks the image on non-Debian hosts (issue #3); the
+    # release workflow uses the same script.
     deps:
       - task: build
-      - task: generate:dotdesktop
     cmds:
-      - cp "{{.APP_BINARY}}" "{{.APP_NAME}}"
-      - cp ../../appicon.png "{{.APP_NAME}}.png"
-      - wails3 generate appimage -binary "{{.APP_NAME}}" -icon {{.ICON}} -desktopfile {{.DESKTOP_FILE}} -outputdir {{.OUTPUT_DIR}} -builddir {{.ROOT_DIR}}/build/linux/appimage/build
+      - mkdir -p {{.WORK_DIR}}
+      - convert {{.ROOT_DIR}}/build/appicon.png -resize 512x512 {{.WORK_DIR}}/{{.APP_NAME}}.png
+      - APPIMAGE_WORKDIR={{.WORK_DIR}} {{.ROOT_DIR}}/packaging/linux/build-appimage.sh {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}} {{.WORK_DIR}}/{{.APP_NAME}}.png {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}-{{ARCH}}.AppImage
     vars:
-      APP_NAME: '{{.APP_NAME}}'
-      APP_BINARY: '../../../bin/{{.APP_NAME}}'
-      ICON: '{{.APP_NAME}}.png'
-      DESKTOP_FILE: '../{{.APP_NAME}}.desktop'
-      OUTPUT_DIR: '../../../bin'
+      WORK_DIR: '{{.ROOT_DIR}}/{{.BIN_DIR}}/appimage-work'
 
   create:deb:
     summary: Creates a deb package

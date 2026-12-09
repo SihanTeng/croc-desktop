@@ -2,6 +2,8 @@ package croc
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"math"
 	"os"
 	"testing"
@@ -101,8 +103,50 @@ func TestDesktopResumePercentage(t *testing.T) {
 		}
 		return true
 	}})
-	accepted, err := client.askReceiveOverwrite(FileInfo{Name: "partial.bin", FolderRemote: ".", Size: int64(len(payload))}, true)
+	root, err := client.receiveFilesystem()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.closeReceiveFilesystem()
+	accepted, err := client.askReceiveOverwrite(context.Background(), root, FileInfo{Name: "partial.bin", FolderRemote: ".", Size: int64(len(payload))}, true)
 	if err != nil || !accepted || !called {
 		t.Fatalf("resume response = %v, %v; callback=%v", accepted, err, called)
+	}
+}
+
+func TestDesktopHooksAnswerUpstreamPrompts(t *testing.T) {
+	client := &Client{Options: Options{SendingText: true}, TotalNumberFolders: 2}
+	var got AcceptRequest
+	var overwritten string
+	client.SetHooks(&Hooks{
+		OnAcceptRequest: func(req AcceptRequest) bool { got = req; return true },
+		OnOverwriteRequest: func(name string, percent float64) bool {
+			overwritten = name
+			return percent == 100
+		},
+		OnConfirmSendToPeer: func(string) bool { return false },
+	})
+	if client.Options.Prompt == nil {
+		t.Fatal("hooks did not install Options.Prompt")
+	}
+	files := []FileInfo{{Name: "a", Size: 3}, {Name: "b", Size: 4}, {Name: "c", Size: 9, skipReason: errors.New("skipped")}}
+	ctx := context.Background()
+	if choice, err := client.answer(ctx, Question{Kind: QuestionAccept, Name: "peer", Files: files}); choice != "y" || err != nil {
+		t.Fatalf("accept answer = %q, %v", choice, err)
+	}
+	if got.SenderID != "peer" || got.TotalSize != 7 || got.TotalFolders != 2 || !got.IsText || len(got.Files) != 3 {
+		t.Fatalf("accept request = %+v", got)
+	}
+	if choice, _ := client.answer(ctx, Question{Kind: QuestionOverwrite, Name: "dir/sub"}); choice != "y" || overwritten != "dir/sub" {
+		t.Fatalf("overwrite answer = %q for %q", choice, overwritten)
+	}
+	if choice, _ := client.answer(ctx, Question{Kind: QuestionSend, Name: "peer"}); choice != "n" {
+		t.Fatalf("send answer = %q, want n", choice)
+	}
+
+	own := &Client{Options: Options{Prompt: func(context.Context, Question) (bool, error) { return true, nil }}}
+	own.SetHooks(&Hooks{OnAcceptRequest: func(AcceptRequest) bool { return false }})
+	if choice, _ := own.answer(ctx, Question{Kind: QuestionAccept}); choice != "y" {
+		t.Fatal("SetHooks replaced a caller-provided Options.Prompt")
 	}
 }

@@ -48,6 +48,16 @@
  		// prepend schema if no schema is given
  		if !strings.Contains(proxyAddress, `://`) {
  			proxyAddress = `http://` + proxyAddress
+--- a/src/croc/bundle.go
++++ b/src/croc/bundle.go
+@@ -833,6 +833,7 @@
+ 			current++
+ 		}
+ 		display.advance(c.FilesToTransfer[indices[current]].Name, indices[current]+1, int64(length))
++		c.emitBundleProgress(indices[current], done[current], sizes[current])
+ 	}
+ }
+ 
 --- a/src/croc/client_state.go
 +++ b/src/croc/client_state.go
 @@ -151,6 +151,9 @@
@@ -60,7 +70,7 @@
  	c.barMu.Unlock()
  }
  
-@@ -160,6 +163,7 @@
+@@ -163,6 +166,7 @@
  	c.barMu.RUnlock()
  	if bar != nil {
  		_ = bar.Add64(delta)
@@ -68,7 +78,7 @@
  	}
  }
  
-@@ -169,5 +173,6 @@
+@@ -175,5 +179,6 @@
  	c.barMu.RUnlock()
  	if bar != nil {
  		_ = bar.Finish()
@@ -77,25 +87,26 @@
  }
 --- a/src/croc/croc.go
 +++ b/src/croc/croc.go
-@@ -94,6 +94,8 @@
- 
- // Options specifies user specific options
- type Options struct {
+@@ -154,6 +154,9 @@
+ 	// stdin. It runs on a croc goroutine and must return when ctx ends. An
+ 	// error other than ctx's counts as no.
+ 	Prompt func(ctx context.Context, q Question) (bool, error) `json:"-"`
++
 +	// DisableTailcat keeps embedded clients on their configured LAN/relay/proxy path.
-+	DisableTailcat    bool
- 	IsSender          bool
- 	SharedSecret      string
- 	RoomName          string
-@@ -186,6 +188,8 @@
++	DisableTailcat bool `json:"-"`
+ }
+ 
+ // TransportMode controls how a sender selects the file-data connection after
+@@ -211,6 +214,8 @@
  
  // Client holds the state of the croc transfer
  type Client struct {
 +	hooks                           *Hooks
 +	guiProgress                     ProgressEvent
- 	Options                         Options
- 	Pake                            *pake.Pake
- 	Key                             []byte
-@@ -682,7 +686,9 @@
+ 	receiveChoices                  map[int]bool
+ 	warnedSymlinks                  map[symlinkIdentity]struct{}
+ 	warningOutput                   io.Writer
+@@ -733,7 +738,9 @@
  }
  
  func (c *Client) markTransferStarted() {
@@ -106,7 +117,7 @@
  }
  
  func (c *Client) markSenderRouteReady() {
-@@ -1778,6 +1784,7 @@
+@@ -1895,6 +1902,7 @@
  
  // Send will send the specified file
  func (c *Client) Send(filesInfo []FileInfo, emptyFoldersToTransfer []FileInfo, totalNumberFolders int) (err error) {
@@ -114,7 +125,7 @@
  	defer func() { err = c.redactError(err) }()
  	go c.stop.done()
  	defer c.stop.Cancel()
-@@ -2006,6 +2013,7 @@
+@@ -2157,6 +2165,7 @@
  
  // Receive will receive a file
  func (c *Client) Receive() (err error) {
@@ -122,78 +133,26 @@
  	defer func() { err = c.redactError(err) }()
  	go c.stop.done()
  	defer c.stop.Cancel()
-@@ -2535,7 +2543,23 @@
- 		fname = "text message"
- 		displayName = ""
- 	}
--	if !c.Options.NoPrompt || c.Options.Ask || senderInfo.Ask {
-+	if c.hooks != nil && c.hooks.OnAcceptRequest != nil {
-+		accepted := c.hooks.OnAcceptRequest(AcceptRequest{
-+			Files: append([]FileInfo(nil), c.FilesToTransfer...), TotalSize: totalSize,
-+			TotalFolders: c.TotalNumberFolders, SenderID: senderInfo.MachineID,
-+			IsText: c.Options.SendingText,
-+		})
-+		if ctxErr := c.clientContext().Err(); ctxErr != nil {
-+			return true, ctxErr
-+		}
-+		if !accepted {
-+			err = message.Send(c.connection(0), c.Key, message.Message{Type: message.TypeError, Message: "refusing files"})
-+			if err != nil {
-+				return false, err
-+			}
-+			return true, fmt.Errorf("refused files")
-+		}
-+	} else if !c.Options.NoPrompt || c.Options.Ask || senderInfo.Ask {
- 		output, colorEnabled := termui.Output(os.Stderr)
- 		if displayName != "" {
- 			fname = quotedFilename(displayName, colorEnabled)
-@@ -2590,6 +2614,18 @@
- 		} else {
- 			isEmpty, _ := isEmptyFolder(c.EmptyFoldersToTransfer[i].FolderRemote)
- 			if !isEmpty {
-+				if c.hooks != nil && c.hooks.OnOverwriteRequest != nil {
-+					accepted := c.hooks.OnOverwriteRequest(c.EmptyFoldersToTransfer[i].FolderRemote, 100)
-+					if ctxErr := c.clientContext().Err(); ctxErr != nil {
-+						return false, ctxErr
-+					}
-+					if accepted {
-+						if err = c.createEmptyFolder(i); err != nil {
-+							return
-+						}
-+					}
-+					continue
-+				}
- 				log.Debug("asking to overwrite")
- 				output, colorEnabled := termui.Output(os.Stderr)
- 				fmt.Fprintf(output, "\n%s already has some content in it. \nDo you want to %s it with an empty folder? %s ",
-@@ -3021,7 +3057,16 @@
- 		c.updateLifecycle(func(state *transferLifecycle) { state.RecipientRequested = true })
- 		c.markTransferStarted()
- 
--		if c.Options.Ask {
-+		if c.Options.Ask && c.hooks != nil && c.hooks.OnConfirmSendToPeer != nil {
-+			accepted := c.hooks.OnConfirmSendToPeer(remoteFile.MachineID)
-+			if ctxErr := c.clientContext().Err(); ctxErr != nil {
-+				return true, ctxErr
-+			}
-+			if !accepted {
-+				c.SendError()
-+				return true, fmt.Errorf("refused files")
-+			}
-+		} else if c.Options.Ask {
- 			output, colorEnabled := termui.Output(os.Stderr)
- 			fmt.Fprintf(output, "Send to machine '%s'? %s ",
- 				remoteFile.MachineID,
-@@ -3458,7 +3503,7 @@
+@@ -2707,7 +2716,7 @@
+ 			c.longestFilename = len(fi.Name)
+ 		}
+ 		if strings.HasPrefix(fi.Name, "croc-stdin-") && c.Options.SendingText {
+-			c.FilesToTransfer[i].Name, err = utils.RandomFileName()
++			c.FilesToTransfer[i].Name, err = c.textReceiveName()
+ 			if err != nil {
+ 				return
  			}
- 			if destinationExists && !c.Options.Overwrite && !c.Options.Rename && !isTextArtifact {
- 				resumable := fileInfo.Size > 0 && fileInfo.Symlink == "" && recipientFileInfo.Mode().IsRegular()
--				overwrite, promptErr := askReceiveOverwrite(c.clientContext(), fileInfo, resumable)
-+				overwrite, promptErr := c.askReceiveOverwrite(fileInfo, resumable)
- 				if promptErr != nil {
- 					return promptErr
- 				}
-@@ -3745,7 +3790,11 @@
+@@ -3594,6 +3603,9 @@
+ }
+ 
+ func (c *Client) askReceiveOverwrite(ctx context.Context, root *receivefs.Root, fileInfo FileInfo, resumable bool) (bool, error) {
++	if accepted, handled, err := c.hookReceiveOverwrite(ctx, root, fileInfo, resumable); handled {
++		return accepted, err
++	}
+ 	action := "Overwrite"
+ 	promptDetail := ""
+ 	promptSpacing := " "
+@@ -3941,7 +3953,11 @@
  					attempt.report(closeErr)
  					return
  				}
@@ -208,13 +167,16 @@
  			err = message.Send(c.connection(0), c.Key, message.Message{
 --- /dev/null
 +++ b/src/croc/hooks.go
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,180 @@
 +package croc
 +
 +import (
++	"context"
 +	"path"
++	"strings"
 +
 +	"github.com/schollz/croc/v11/src/models"
++	"github.com/schollz/croc/v11/src/receivefs"
 +	"github.com/schollz/croc/v11/src/utils"
 +	"github.com/schollz/progressbar/v3"
 +)
@@ -222,6 +184,7 @@
 +// Hooks bridges an embedded client to a GUI. Install before Send or Receive;
 +// callbacks may run on transfer goroutines. Nil callbacks retain CLI behavior.
 +// Receive metadata is validated before any acceptance callback is invoked.
++// The question callbacks are answered through upstream's Options.Prompt.
 +type Hooks struct {
 +	OnProgress          func(ProgressEvent)
 +	OnStateChange       func(string)
@@ -249,7 +212,59 @@
 +	IsText       bool
 +}
 +
-+func (c *Client) SetHooks(h *Hooks) { c.hooks = h }
++// SetHooks installs h. Unless the caller set Options.Prompt itself, croc's
++// yes/no questions are routed to the accept, overwrite and send callbacks.
++func (c *Client) SetHooks(h *Hooks) {
++	c.hooks = h
++	if h != nil && c.Options.Prompt == nil &&
++		(h.OnAcceptRequest != nil || h.OnOverwriteRequest != nil || h.OnConfirmSendToPeer != nil) {
++		c.Options.Prompt = c.hookPrompt
++	}
++}
++
++func (c *Client) hookPrompt(ctx context.Context, q Question) (bool, error) {
++	h := c.hooks
++	switch q.Kind {
++	case QuestionAccept:
++		if h == nil || h.OnAcceptRequest == nil {
++			return terminalAnswer(ctx, true)
++		}
++		var total int64
++		for _, f := range q.Files {
++			if f.skipReason == nil {
++				total += f.Size
++			}
++		}
++		accepted := h.OnAcceptRequest(AcceptRequest{
++			Files: q.Files, TotalSize: total, TotalFolders: c.TotalNumberFolders,
++			SenderID: q.Name, IsText: c.Options.SendingText,
++		})
++		return accepted, ctx.Err()
++	case QuestionSend:
++		if h == nil || h.OnConfirmSendToPeer == nil {
++			return terminalAnswer(ctx, true)
++		}
++		return h.OnConfirmSendToPeer(q.Name), ctx.Err()
++	case QuestionOverwrite:
++		// Non-empty folders and zip members; files ask through
++		// hookReceiveOverwrite with their resume percentage.
++		if h == nil || h.OnOverwriteRequest == nil {
++			return terminalAnswer(ctx, false)
++		}
++		return h.OnOverwriteRequest(q.Name, 100), ctx.Err()
++	}
++	return false, nil
++}
++
++// terminalAnswer reads stdin like the CLI when a callback is not installed.
++func terminalAnswer(ctx context.Context, defaultYes bool) (bool, error) {
++	choice, err := utils.GetInputContext(ctx, "")
++	if err != nil {
++		return false, err
++	}
++	choice = strings.ToLower(strings.TrimSpace(choice))
++	return choice == "y" || choice == "yes" || (defaultYes && choice == ""), nil
++}
 +
 +func (c *Client) emitState(state string) {
 +	if c.hooks != nil && c.hooks.OnStateChange != nil {
@@ -282,27 +297,66 @@
 +	c.hooks.OnProgress(event)
 +}
 +
-+func (c *Client) askReceiveOverwrite(fileInfo FileInfo, resumable bool) (bool, error) {
++// hookReceiveOverwrite asks the GUI about an existing destination file,
++// reporting how much of it a resume would keep. handled is false without hooks.
++func (c *Client) hookReceiveOverwrite(ctx context.Context, root *receivefs.Root, fileInfo FileInfo, resumable bool) (accepted, handled bool, err error) {
 +	if c.hooks == nil || c.hooks.OnOverwriteRequest == nil {
-+		return askReceiveOverwrite(c.clientContext(), fileInfo, resumable)
++		return false, false, nil
 +	}
 +	percent := float64(100)
 +	destination := path.Join(fileInfo.FolderRemote, fileInfo.Name)
 +	if resumable {
-+		ranges := utils.MissingChunks(destination, fileInfo.Size, models.TCP_BUFFER_SIZE/2)
-+		missing := utils.ChunkRangesBytes(ranges, fileInfo.Size, models.TCP_BUFFER_SIZE/2)
-+		percent = 100 - float64(missing)/float64(fileInfo.Size)*100
++		var missing []int64 // nil counts every chunk as missing
++		if existing, openErr := root.Open(destination); openErr == nil {
++			missing = utils.MissingChunksFile(existing, fileInfo.Size, models.TCP_BUFFER_SIZE/2)
++			existing.Close()
++		}
++		missingBytes := utils.ChunkRangesBytes(missing, fileInfo.Size, models.TCP_BUFFER_SIZE/2)
++		percent = 100 - float64(missingBytes)/float64(fileInfo.Size)*100
 +	}
-+	accepted := c.hooks.OnOverwriteRequest(destination, percent)
-+	return accepted, c.clientContext().Err()
++	accepted = c.hooks.OnOverwriteRequest(destination, percent)
++	return accepted, true, ctx.Err()
++}
++
++// emitBundleProgress reports a file inside a negotiated bundle, which has no
++// per-file progress bar of its own.
++func (c *Client) emitBundleProgress(index int, done, size int64) {
++	if c.hooks == nil || c.hooks.OnProgress == nil {
++		return
++	}
++	c.hooks.OnProgress(ProgressEvent{
++		Filename: c.FilesToTransfer[index].Name, BytesDone: done, BytesTotal: size,
++		FilesDone: index, FilesTotal: len(c.FilesToTransfer),
++	})
++}
++
++// textReceiveName reserves the received text's random name in the receive
++// folder. utils.RandomFileName creates it in the process working directory,
++// which ignores Options.OutDir and is often read-only for a desktop app.
++func (c *Client) textReceiveName() (string, error) {
++	if c.Options.OutDir == "" {
++		return utils.RandomFileName()
++	}
++	root, err := c.receiveFilesystem()
++	if err != nil {
++		return "", err
++	}
++	f, name, err := root.CreateTemp(".", "croc-stdin-", 0o600)
++	if err != nil {
++		return "", err
++	}
++	_ = f.Close()
++	return path.Base(name), nil
 +}
 --- /dev/null
 +++ b/src/croc/hooks_test.go
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,152 @@
 +package croc
 +
 +import (
 +	"bytes"
++	"context"
++	"errors"
 +	"math"
 +	"os"
 +	"testing"
@@ -402,14 +456,56 @@
 +		}
 +		return true
 +	}})
-+	accepted, err := client.askReceiveOverwrite(FileInfo{Name: "partial.bin", FolderRemote: ".", Size: int64(len(payload))}, true)
++	root, err := client.receiveFilesystem()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer client.closeReceiveFilesystem()
++	accepted, err := client.askReceiveOverwrite(context.Background(), root, FileInfo{Name: "partial.bin", FolderRemote: ".", Size: int64(len(payload))}, true)
 +	if err != nil || !accepted || !called {
 +		t.Fatalf("resume response = %v, %v; callback=%v", accepted, err, called)
 +	}
 +}
++
++func TestDesktopHooksAnswerUpstreamPrompts(t *testing.T) {
++	client := &Client{Options: Options{SendingText: true}, TotalNumberFolders: 2}
++	var got AcceptRequest
++	var overwritten string
++	client.SetHooks(&Hooks{
++		OnAcceptRequest: func(req AcceptRequest) bool { got = req; return true },
++		OnOverwriteRequest: func(name string, percent float64) bool {
++			overwritten = name
++			return percent == 100
++		},
++		OnConfirmSendToPeer: func(string) bool { return false },
++	})
++	if client.Options.Prompt == nil {
++		t.Fatal("hooks did not install Options.Prompt")
++	}
++	files := []FileInfo{{Name: "a", Size: 3}, {Name: "b", Size: 4}, {Name: "c", Size: 9, skipReason: errors.New("skipped")}}
++	ctx := context.Background()
++	if choice, err := client.answer(ctx, Question{Kind: QuestionAccept, Name: "peer", Files: files}); choice != "y" || err != nil {
++		t.Fatalf("accept answer = %q, %v", choice, err)
++	}
++	if got.SenderID != "peer" || got.TotalSize != 7 || got.TotalFolders != 2 || !got.IsText || len(got.Files) != 3 {
++		t.Fatalf("accept request = %+v", got)
++	}
++	if choice, _ := client.answer(ctx, Question{Kind: QuestionOverwrite, Name: "dir/sub"}); choice != "y" || overwritten != "dir/sub" {
++		t.Fatalf("overwrite answer = %q for %q", choice, overwritten)
++	}
++	if choice, _ := client.answer(ctx, Question{Kind: QuestionSend, Name: "peer"}); choice != "n" {
++		t.Fatalf("send answer = %q, want n", choice)
++	}
++
++	own := &Client{Options: Options{Prompt: func(context.Context, Question) (bool, error) { return true, nil }}}
++	own.SetHooks(&Hooks{OnAcceptRequest: func(AcceptRequest) bool { return false }})
++	if choice, _ := own.answer(ctx, Question{Kind: QuestionAccept}); choice != "y" {
++		t.Fatal("SetHooks replaced a caller-provided Options.Prompt")
++	}
++}
 --- a/src/croc/tailcat_negotiation.go
 +++ b/src/croc/tailcat_negotiation.go
-@@ -221,7 +221,7 @@
+@@ -224,7 +224,7 @@
  }
  
  func (c *Client) localTailcatSupported() bool {
@@ -418,7 +514,7 @@
  		return false
  	}
  	if !c.Options.IsSender || c.Options.Transport == TransportDERP {
-@@ -289,7 +289,7 @@
+@@ -292,7 +292,7 @@
  func (c *Client) startTailcatPreparation() {
  	dataTransport := c.dataTransport()
  	transport, ok := dataTransport.(tailcatPreparingTransport)
@@ -439,9 +535,9 @@
  	output, _ := termui.Output(os.Stderr)
  	c.receiveStatusWidth = writeReceiveStatus(output, c.receiveStatusWidth, status)
  }
-@@ -56,6 +59,10 @@
+@@ -67,6 +70,10 @@
  
- func (c *Client) newProgressBar(max int64, description string, throttle time.Duration) *progressbar.ProgressBar {
+ func (c *Client) newDataUnitProgressBar(max int64, description string, throttle time.Duration, completed func()) *progressbar.ProgressBar {
  	output, colorEnabled := termui.Output(os.Stderr)
 +	if c.hooks != nil {
 +		output = io.Discard
@@ -450,3 +546,15 @@
  	return termui.NewProgress(termui.ProgressConfig{
  		Max:          max,
  		Description:  termui.ProgressDescription("", description, colorEnabled),
+--- a/src/croc/transfer_progress.go
++++ b/src/croc/transfer_progress.go
+@@ -56,6 +56,9 @@
+ 	defer c.barMu.Unlock()
+ 	if c.progressDisplay == nil {
+ 		output, colorEnabled := termui.Output(os.Stderr)
++		if c.hooks != nil {
++			output, colorEnabled = io.Discard, false
++		}
+ 		c.progressDisplay = newTransferProgressDisplay(c.FilesToTransfer, len(c.EmptyFoldersToTransfer), output, colorEnabled)
+ 	}
+ 	return c.progressDisplay

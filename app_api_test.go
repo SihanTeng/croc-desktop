@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +187,10 @@ func TestFolderTransfer(t *testing.T) {
 
 	p := waitDone(t, receiverLog, "folder receive")
 	waitDone(t, senderLog, "folder send")
+	// Small files travel in a croc bundle, which has no per-file bar.
+	if !receiverLog.saw(eventProgress) || !senderLog.saw(eventProgress) {
+		t.Error("bundled folder transfer emitted no progress events")
+	}
 	if len(p.Files) != 2 {
 		t.Fatalf("expected 2 files, got %+v", p.Files)
 	}
@@ -249,5 +256,162 @@ func TestSaveSettingsInvalidThrottle(t *testing.T) {
 	s.ThrottleUpload = "not-a-rate"
 	if err := a.SaveSettings(s); err == nil || !strings.Contains(err.Error(), "invalid upload limit") {
 		t.Fatalf("expected invalid throttle error, got %v", err)
+	}
+}
+
+// TestZippedFolderTransferFromReadOnlyWorkingDir covers the Windows report:
+// the MSI starts the app in C:\Program Files\croc-desktop, where croc's own
+// ZipFolder path tried to create "<folder>.zip" and failed with access denied.
+func TestZippedFolderTransferFromReadOnlyWorkingDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not deny writes on Windows")
+	}
+	srcDir := t.TempDir()
+	sub := filepath.Join(srcDir, "photos")
+	if err := os.MkdirAll(filepath.Join(sub, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "a.txt"), []byte("aaa"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "nested", "b.txt"), []byte("bbb"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := t.TempDir()
+	if err := os.Chmod(readOnly, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
+	t.Chdir(readOnly)
+
+	sender, senderLog := newTestApp()
+	sender.settings.ZipFolder = true
+	receiver, receiverLog := newTestApp()
+	receiverLog.onAccept = func() { receiver.RespondAccept(true) }
+
+	code, err := sender.StartSend([]string{sub})
+	if err != nil {
+		t.Fatalf("StartSend zipped folder: %v", err)
+	}
+	outDir := t.TempDir()
+	if err := receiver.StartReceive(code, outDir); err != nil {
+		t.Fatalf("StartReceive: %v", err)
+	}
+	waitDone(t, receiverLog, "zipped folder receive")
+	waitDone(t, senderLog, "zipped folder send")
+
+	for name, want := range map[string]string{"a.txt": "aaa", filepath.Join("nested", "b.txt"): "bbb"} {
+		got, err := os.ReadFile(filepath.Join(outDir, "photos", name))
+		if err != nil || string(got) != want {
+			t.Errorf("extracted %s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if entries, _ := os.ReadDir(readOnly); len(entries) != 0 {
+		t.Errorf("working directory was written to: %v", entries)
+	}
+	hist := sender.GetHistory()
+	if len(hist) != 1 || len(hist[0].Files) != 1 || hist[0].Files[0].Path != sub {
+		t.Errorf("sender history should name the original folder: %+v", hist)
+	}
+	if wd, _ := os.Getwd(); wd != readOnly {
+		t.Errorf("working directory changed to %q", wd)
+	}
+}
+
+func TestZipFoldersForSendKeepsSameNamedFolders(t *testing.T) {
+	a := filepath.Join(t.TempDir(), "docs")
+	b := filepath.Join(t.TempDir(), "docs")
+	file := filepath.Join(t.TempDir(), "note.txt")
+	for _, dir := range []string{a, b} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "x"), []byte(dir), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(file, []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths, z, err := zipFoldersForSend(context.Background(), []string{a, file, b}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paths[1] != file || paths[0] == paths[2] || filepath.Base(paths[0]) != "docs.zip" || filepath.Base(paths[2]) != "docs.zip" {
+		t.Fatalf("paths = %v", paths)
+	}
+	if z.originalPath(paths[0]) != a || z.originalPath(paths[2]) != b {
+		t.Fatalf("archives do not map back to their folders")
+	}
+	z.cleanup()
+	if _, err := os.Stat(z.dir); !os.IsNotExist(err) {
+		t.Fatalf("temp dir left behind: %v", err)
+	}
+}
+
+// TestBundledFilesReportProgress sends enough small files for croc to bundle
+// them; bundles have no per-file progress bar, so the GUI hook must fire.
+func TestBundledFilesReportProgress(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "many")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		if err := os.WriteFile(filepath.Join(src, "f"+strconv.Itoa(i)+".txt"), []byte(strings.Repeat("x", 100+i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender, senderLog := newTestApp()
+	receiver, receiverLog := newTestApp()
+	receiverLog.onAccept = func() { receiver.RespondAccept(true) }
+	code, err := sender.StartSend([]string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receiver.StartReceive(code, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if p := waitDone(t, receiverLog, "bundled receive"); len(p.Files) != 6 {
+		t.Fatalf("received %d files, want 6", len(p.Files))
+	}
+	waitDone(t, senderLog, "bundled send")
+	if !receiverLog.saw(eventProgress) || !senderLog.saw(eventProgress) {
+		t.Errorf("bundled transfer progress: receiver=%v sender=%v", receiverLog.saw(eventProgress), senderLog.saw(eventProgress))
+	}
+}
+
+// TestTextReceiveLeavesWorkingDirAlone: croc reserves the received text's
+// name on disk. It must land in the receive folder, not the process working
+// directory, which is read-only for an installed app.
+func TestTextReceiveLeavesWorkingDirAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not deny writes on Windows")
+	}
+	readOnly := t.TempDir()
+	if err := os.Chmod(readOnly, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
+	t.Chdir(readOnly)
+
+	sender, senderLog := newTestApp()
+	receiver, receiverLog := newTestApp()
+	receiverLog.onAccept = func() { receiver.RespondAccept(true) }
+	code, err := sender.StartSendText("hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outDir := t.TempDir()
+	if err := receiver.StartReceive(code, outDir); err != nil {
+		t.Fatal(err)
+	}
+	if p := waitDone(t, receiverLog, "text receive"); p.Text != "hi" {
+		t.Fatalf("text = %q", p.Text)
+	}
+	waitDone(t, senderLog, "text send")
+	for _, dir := range []string{readOnly, outDir} {
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%s has leftovers: %v", dir, entries)
+		}
 	}
 }

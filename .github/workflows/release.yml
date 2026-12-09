@@ -48,7 +48,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.27.1"
+          go-version: "1.27.5"
 
       - uses: actions/setup-node@v4
         with:
@@ -99,29 +99,16 @@ jobs:
 
       # ---------- Linux: AppImage ----------
 
-      - name: Fetch linuxdeploy
-        if: runner.os == 'Linux'
-        run: |
-          curl -Lo linuxdeploy.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          chmod +x linuxdeploy.AppImage
-
       - name: Package AppImage
         if: runner.os == 'Linux'
+        # Bundles WebKitGTK's helper programs with the library so the image
+        # runs on non-Debian hosts; see the script for details (issue #3).
         run: |
-          mkdir -p AppDir/usr/bin
-          # v3 places host builds in bin/ (Taskfile BIN_DIR)
-          cp bin/croc-desktop AppDir/usr/bin/
           # linuxdeploy only accepts standard icon resolutions (max 512px)
           # and deploys the icon by basename, which must match Icon=croc-desktop
           convert build/appicon.png -resize 512x512 /tmp/croc-desktop.png
-          # linuxdeploy names the AppImage after the desktop file's Name;
-          # OUTPUT pins the final artifact name instead
-          OUTPUT=${{ matrix.artifact }} ./linuxdeploy.AppImage --appimage-extract-and-run \
-            --appdir AppDir \
-            -e AppDir/usr/bin/croc-desktop \
-            -d packaging/linux/croc-desktop.desktop \
-            -i /tmp/croc-desktop.png \
-            --output appimage
+          # v3 places host builds in bin/ (Taskfile BIN_DIR)
+          packaging/linux/build-appimage.sh bin/croc-desktop /tmp/croc-desktop.png ${{ matrix.artifact }}
 
       # ---------- macOS: DMG ----------
 

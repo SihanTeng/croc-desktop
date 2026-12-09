@@ -176,13 +176,31 @@ func (a *App) startSend(paths []string, sendText string, cleanup func()) (string
 	opts.SharedSecret = utils.GetRandomName()
 	opts.SendingText = sendText != ""
 
-	filesInfo, emptyFolders, totalFolders, err := croc.GetFilesInfoWithExactExclusionsContext(ctx, paths, opts.ZipFolder, false, opts.Exclude, nil)
-	if err != nil {
+	// Folders are zipped here rather than by croc, which would write the
+	// archive into the (often read-only) working directory.
+	var zipped *zippedSend
+	if opts.ZipFolder {
+		if paths, zipped, err = zipFoldersForSend(ctx, paths, opts.Exclude); err != nil {
+			a.tm.reset()
+			a.logError("transfer", "send failed to start: %s", err)
+			return "", err
+		}
+	}
+	fail := func(err error) (string, error) {
+		zipped.cleanup()
 		a.tm.reset()
 		a.logError("transfer", "send failed to start: %s", err)
 		return "", err
 	}
+	filesInfo, emptyFolders, totalFolders, err := croc.GetFilesInfoWithExactExclusionsContext(ctx, paths, false, false, opts.Exclude, nil)
+	if err != nil {
+		return fail(err)
+	}
+	if zipped != nil {
+		zipped.markArchives(filesInfo)
+	}
 	if len(filesInfo) == 0 && len(emptyFolders) == 0 {
+		zipped.cleanup()
 		a.tm.reset()
 		return "", fmt.Errorf("nothing to send")
 	}
@@ -190,18 +208,20 @@ func (a *App) startSend(paths []string, sendText string, cleanup func()) (string
 	var sendTotalSize int64
 	for _, f := range filesInfo {
 		sendTotalSize += f.Size
+		source := filepath.Join(f.FolderSource, f.Name)
+		if zipped != nil {
+			source = zipped.originalPath(source)
+		}
 		sendFiles = append(sendFiles, historyFile{
 			Name: filepath.Join(f.FolderRemote, f.Name),
-			Path: filepath.Join(f.FolderSource, f.Name),
+			Path: source,
 			Size: f.Size,
 		})
 	}
 	a.tm.setSendInfo(sendFiles, len(filesInfo), sendTotalSize, sendText)
 	cr, err := croc.NewCtx(ctx, opts)
 	if err != nil {
-		a.tm.reset()
-		a.logError("transfer", "send failed to start: %s", err)
-		return "", err
+		return fail(err)
 	}
 	cr.SetHooks(a.tm.hooks())
 	a.tm.setClient(cr)
@@ -212,6 +232,7 @@ func (a *App) startSend(paths []string, sendText string, cleanup func()) (string
 	}
 	go func() {
 		err := cr.Send(filesInfo, emptyFolders, totalFolders)
+		zipped.cleanup()
 		if cleanup != nil {
 			cleanup()
 		}
@@ -250,6 +271,10 @@ func (a *App) StartReceive(code string, outDir string) error {
 	ctx = withProxySettings(ctx, a.settings)
 	a.settingsMu.Unlock()
 	opts.SharedSecret = code
+	// croc resolves every receive path against OutDir. Never chdir: the
+	// AppImage's WebKit finds its helper programs relative to the working
+	// directory (packaging/linux/build-appimage.sh).
+	opts.OutDir = absDir
 
 	cr, err := croc.NewCtx(ctx, opts)
 	if err != nil {
@@ -261,17 +286,8 @@ func (a *App) StartReceive(code string, outDir string) error {
 	a.tm.setClient(cr)
 	a.tm.setReceiveDir(absDir)
 	a.logInfo("transfer", "receiving with code %s into %s", code, absDir)
-	// croc writes received files relative to the working directory (same
-	// mechanism as the CLI's --out)
-	oldWd, _ := os.Getwd()
-	if err := os.Chdir(absDir); err != nil {
-		a.tm.reset()
-		return err
-	}
 	go func() {
-		err := cr.Receive()
-		_ = os.Chdir(oldWd)
-		a.tm.finish(err)
+		a.tm.finish(cr.Receive())
 	}()
 	return nil
 }
