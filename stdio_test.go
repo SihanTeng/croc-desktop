@@ -25,7 +25,7 @@ func TestUsableStdioReplacesInvalidHandles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer valid.Close()
+	defer func() { _ = valid.Close() }()
 	if out, errOut, replaced := usableStdio(valid, valid); replaced || out != valid || errOut != valid {
 		t.Fatal("a usable console was replaced")
 	}
