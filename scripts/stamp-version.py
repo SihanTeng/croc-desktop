@@ -75,7 +75,12 @@ def main() -> None:
     # source of truth: info.version and ios.version
     sub("build/config.yml", r'^(  version: )"[^"]*"', rf'\g<1>"{full}"', expect=2)
     # Windows exe resources (wails3 generate syso)
+    # Keep the FileVersion string: Windows' FileVersionInfo (Explorer's
+    # Details tab, PowerShell's VersionInfo) treats a string table without it
+    # as unusable and reports every field blank.
     sub("build/windows/info.json", r'("file_version": )"[^"]*"', rf'\g<1>"{num}"', expect=1)
+    sub("build/windows/info.json", r'("product_version": )"[^"]*"', rf'\g<1>"{num}"', expect=1)
+    sub("build/windows/info.json", r'("FileVersion": )"[^"]*"', rf'\g<1>"{num}"', expect=1)
     sub("build/windows/info.json", r'("ProductVersion": )"[^"]*"', rf'\g<1>"{full}"', expect=1)
     # first assemblyIdentity is the app's own; the second is Common-Controls 6.0
     sub("build/windows/wails.exe.manifest", r'(<assemblyIdentity type="win32" name="[^"]*" version=)"[^"]*"', rf'\g<1>"{quad}"', count=1, expect=1)

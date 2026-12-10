@@ -1,15 +1,19 @@
 {
 	"fixed": {
-		"file_version": "0.2.3"
+		"file_version": "0.2.3",
+		"product_version": "0.2.3"
 	},
 	"info": {
 		"0000": {
+			"FileVersion": "0.2.3",
 			"ProductVersion": "0.2.3",
 			"CompanyName": "SihanTeng",
-			"FileDescription": "Desktop GUI for croc — encrypted peer-to-peer file transfer",
+			"FileDescription": "croc-desktop",
 			"LegalCopyright": "© 2026 SihanTeng",
 			"ProductName": "croc-desktop",
-			"Comments": "croc-desktop"
+			"InternalName": "croc-desktop",
+			"OriginalFilename": "croc-desktop.exe",
+			"Comments": "Desktop GUI for croc — encrypted peer-to-peer file transfer"
 		}
 	}
 }

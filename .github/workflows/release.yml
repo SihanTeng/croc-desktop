@@ -107,6 +107,19 @@ jobs:
         if: runner.os != 'Linux'
         run: wails3 build
 
+      # Windows reads these through FileVersionInfo (Explorer's Details tab);
+      # a malformed string table leaves every field blank without failing
+      # the build, so check what Windows itself reports before packaging.
+      - name: Check Windows exe version info
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $info = (Get-Item bin\croc-desktop.exe).VersionInfo
+          $info | Format-List FileVersion, ProductVersion, ProductName, FileDescription, CompanyName
+          $want = (Get-Content build\windows\info.json -Raw | ConvertFrom-Json).info.'0000'.ProductVersion
+          if ($info.ProductVersion -ne $want) { throw "exe ProductVersion is '$($info.ProductVersion)', want '$want'" }
+          if (-not $info.FileVersion -or -not $info.ProductName) { throw "exe version strings are blank" }
+
       # ---------- Linux: AppImage ----------
 
       - name: Package AppImage
