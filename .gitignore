@@ -40,3 +40,6 @@ build/android/app/src/main/jniLibs/**/*.h
 bin/*.apk
 *.apk
 .tools/
+
+# macOS Finder metadata
+.DS_Store
