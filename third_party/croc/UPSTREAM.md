@@ -66,6 +66,10 @@ where it can.
   refused while a proxy is set.
 - `tcp.relayHandshakeTimeout` is a mutable package variable that tests change;
   parallel tests could race on it.
+- Test-only race in `src/comm`: `TestComm` leaves its listener goroutine
+  running, and `TestDirectoryTXTUsesSOCKSProxyWithoutLocalDNS` then replaces
+  `net.DefaultResolver`, which that goroutine reads (about one run in three
+  under `-race`). CI runs that test in its own process.
 
 Receive-path, archive, hash, handshake and overwrite validation are retained.
 Callbacks run after validation and do not bypass the overwrite eligibility gate.

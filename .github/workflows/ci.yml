@@ -36,7 +36,13 @@ jobs:
           go test -timeout 180s ./src/receivefs ./src/pakekey ./src/codephrase
           go test -timeout 180s ./src/croc -run 'Test(Desktop|SendingText|ReceiveOverwrite|SizeZero|IncomingSymlink|NewSizeZero|ReceiveStdin|ReceiveTextArtifact|Declined|Stdout|Hostile|Marked|Unmarked|RejectsUnsupportedPeer|FailedPake|NewCtxCancellation|ReceiveCancellation)'
           # packages the desktop patch touches: CLI shims, proxy DNS, shared terminals
-          go test -race -timeout 300s ./src/comm ./src/sshshare ./src/storeclient
+          # Upstream's TestComm leaks a listener goroutine that races with
+          # TestDirectoryTXTUsesSOCKSProxyWithoutLocalDNS swapping
+          # net.DefaultResolver (test-only; see third_party/croc/UPSTREAM.md),
+          # so that test runs in its own process.
+          go test -race -timeout 300s ./src/comm -skip 'TestDirectoryTXTUsesSOCKSProxyWithoutLocalDNS'
+          go test -race -timeout 300s ./src/comm -run 'TestDirectoryTXTUsesSOCKSProxyWithoutLocalDNS'
+          go test -race -timeout 300s ./src/sshshare ./src/storeclient
           go test -race -timeout 300s ./src/tcp -run 'TestRelayHandshake'
           go test -race -timeout 300s ./src/cli -run 'TestDesktop|ReceiveLink|PublicRelay'
 
