@@ -1,3 +1,28 @@
+--- a/internal/update/update_test.go
++++ b/internal/update/update_test.go
+@@ -19,6 +19,7 @@
+ 	"strings"
+ 	"sync/atomic"
+ 	"testing"
++	"time"
+ )
+ 
+ func archiveFixture(t *testing.T, files map[string][]byte) []byte {
+@@ -84,6 +85,14 @@
+ 
+ func TestExecutableVersion(t *testing.T) {
+ 	binary := writeFixture(t, t.TempDir(), Croc, buildFixture(t, Croc, "11.7.0"))
++	// The first launch of a new executable can be slow (macOS assesses it
++	// before exec; a full parallel test run adds load). Launch it once outside
++	// executableVersion's 5s limit so the cases below time only the inspection.
++	warm, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
++	defer cancel()
++	if output, err := exec.CommandContext(warm, binary, "--version").CombinedOutput(); err != nil {
++		t.Fatalf("warm up fixture: %v\n%s", err, output)
++	}
+ 	const banner = "+------------------------------------------------------------------+\n" +
+ 		"|                          help is needed                          |\n" +
+ 		"| I personally cover $320/month in server costs to keep croc free. |\n" +
 --- /dev/null
 +++ b/src/cli/desktop.go
 @@ -0,0 +1,231 @@
@@ -1031,3 +1056,170 @@
  		h.finish(h.closeErr)
  	})
  	return h.closeErr
+--- /dev/null
++++ b/src/tcp/handshake_timeout_test.go
+@@ -0,0 +1,110 @@
++package tcp
++
++import (
++	"errors"
++	"net"
++	"sync"
++	"testing"
++	"time"
++)
++
++// silentRelay accepts connections and never replies, like a dead relay
++// reached through a fake-IP proxy that completes every TCP connect.
++func silentRelay(t *testing.T) string {
++	t.Helper()
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	var mu sync.Mutex
++	var accepted []net.Conn
++	go func() {
++		for {
++			connection, err := listener.Accept()
++			if err != nil {
++				return
++			}
++			mu.Lock()
++			accepted = append(accepted, connection)
++			mu.Unlock()
++		}
++	}()
++	t.Cleanup(func() {
++		listener.Close()
++		mu.Lock()
++		defer mu.Unlock()
++		for _, connection := range accepted {
++			connection.Close()
++		}
++	})
++	return listener.Addr().String()
++}
++
++func withRelayHandshakeTimeout(t *testing.T, timeout time.Duration) {
++	t.Helper()
++	previous := relayHandshakeTimeout
++	relayHandshakeTimeout = timeout
++	t.Cleanup(func() { relayHandshakeTimeout = previous })
++}
++
++func TestRelayHandshakeTimesOutOnSilentRelay(t *testing.T) {
++	withRelayHandshakeTimeout(t, 200*time.Millisecond)
++	address := silentRelay(t)
++
++	for _, test := range []struct {
++		name    string
++		connect func() error
++	}{
++		{"control", func() error {
++			_, _, _, err := ConnectToTCPServer(address, "pass123", "room")
++			return err
++		}},
++		{"fast admission falls back, then times out", func() error {
++			_, _, _, _, err := ConnectToTCPServerWithCapability(address, "pass123", "room", "capability")
++			return err
++		}},
++	} {
++		t.Run(test.name, func(t *testing.T) {
++			started := time.Now()
++			err := test.connect()
++			if !errors.Is(err, ErrRelayHandshakeTimeout) {
++				t.Fatalf("error = %v; want %v", err, ErrRelayHandshakeTimeout)
++			}
++			if elapsed := time.Since(started); elapsed > 5*time.Second {
++				t.Fatalf("handshake returned after %s", elapsed)
++			}
++		})
++	}
++}
++
++// A finished handshake must stop its timer: the joined connection stays usable
++// after the timeout has passed.
++func TestRelayHandshakeTimerStopsAfterAdmission(t *testing.T) {
++	withRelayHandshakeTimeout(t, 300*time.Millisecond)
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	go RunWithListener(listener, "pass123", WithCtx(t.Context()))
++	address := listener.Addr().String()
++
++	first, _, _, err := ConnectToTCPServer(address, "pass123", "room")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer first.Close()
++	second, _, _, err := ConnectToTCPServer(address, "pass123", "room")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer second.Close()
++
++	time.Sleep(3 * relayHandshakeTimeout)
++	if err := first.Send([]byte("hello")); err != nil {
++		t.Fatalf("send after timeout window: %v", err)
++	}
++	got, err := second.ReceiveWithDeadline(time.Now().Add(5 * time.Second))
++	if err != nil || string(got) != "hello" {
++		t.Fatalf("receive after timeout window = %q, %v", got, err)
++	}
++}
+--- a/src/tcp/tcp.go
++++ b/src/tcp/tcp.go
+@@ -439,6 +439,32 @@
+ // configured per-source or per-room admission policy.
+ var ErrAdmissionLimited = errors.New("relay admission rate limited")
+ 
++// ErrRelayHandshakeTimeout reports a relay that accepted the TCP connection
++// but did not complete authentication and room admission in time.
++var ErrRelayHandshakeTimeout = errors.New("relay handshake timed out")
++
++// relayHandshakeTimeout bounds a client's relay authentication and room
++// admission. A relay answers each step immediately, but a peer that accepts
++// TCP and never speaks (a dead relay behind a fake-IP proxy, for example)
++// would otherwise hold the client for Comm.Receive's three-hour deadline.
++var relayHandshakeTimeout = 30 * time.Second
++
++// closeOnRelayHandshakeTimeout closes c if the relay handshake is still
++// running after relayHandshakeTimeout. The returned finish must be called once
++// the handshake ends: it passes err through, or reports
++// ErrRelayHandshakeTimeout if the timer closed the connection first. Closing
++// instead of setting a read deadline leaves a successful connection's socket
++// deadlines exactly as the handshake's reads left them.
++func closeOnRelayHandshakeTimeout(c *comm.Comm) (finish func(error) error) {
++	timer := time.AfterFunc(relayHandshakeTimeout, c.Close)
++	return func(err error) error {
++		if !timer.Stop() {
++			return fmt.Errorf("%w: no reply within %s", ErrRelayHandshakeTimeout, relayHandshakeTimeout)
++		}
++		return err
++	}
++}
++
+ func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline time.Time) (result handshakeResult, err error) {
+ 	send := func(message []byte) error {
+ 		if err := c.Connection().SetWriteDeadline(deadline); err != nil {
+@@ -938,7 +964,9 @@
+ 			}
+ 			if err == nil {
+ 				var confirmation []byte
++				finishAdmission := closeOnRelayHandshakeTimeout(c)
+ 				confirmation, err = c.Receive()
++				err = finishAdmission(err)
+ 				if err == nil && bytes.Equal(confirmation, []byte("ok")) {
+ 					if !stopClose() || ctx.Err() != nil {
+ 						c.Close()
+@@ -976,6 +1004,8 @@
+ // data-port capability advertised by an upgraded relay.
+ func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner string, ipaddr string, capability string, err error) {
+ 	defer func() { err = redact.Error(err, password, room) }()
++	finishHandshake := closeOnRelayHandshakeTimeout(c)
++	defer func() { err = finishHandshake(err) }()
+ 
+ 	// get PAKE connection with server to establish strong key to transfer info
+ 	A, err := pake.InitCurve(weakKey, 0, "siec")

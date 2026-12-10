@@ -439,6 +439,32 @@ var weakKey = []byte{1, 2, 3}
 // configured per-source or per-room admission policy.
 var ErrAdmissionLimited = errors.New("relay admission rate limited")
 
+// ErrRelayHandshakeTimeout reports a relay that accepted the TCP connection
+// but did not complete authentication and room admission in time.
+var ErrRelayHandshakeTimeout = errors.New("relay handshake timed out")
+
+// relayHandshakeTimeout bounds a client's relay authentication and room
+// admission. A relay answers each step immediately, but a peer that accepts
+// TCP and never speaks (a dead relay behind a fake-IP proxy, for example)
+// would otherwise hold the client for Comm.Receive's three-hour deadline.
+var relayHandshakeTimeout = 30 * time.Second
+
+// closeOnRelayHandshakeTimeout closes c if the relay handshake is still
+// running after relayHandshakeTimeout. The returned finish must be called once
+// the handshake ends: it passes err through, or reports
+// ErrRelayHandshakeTimeout if the timer closed the connection first. Closing
+// instead of setting a read deadline leaves a successful connection's socket
+// deadlines exactly as the handshake's reads left them.
+func closeOnRelayHandshakeTimeout(c *comm.Comm) (finish func(error) error) {
+	timer := time.AfterFunc(relayHandshakeTimeout, c.Close)
+	return func(err error) error {
+		if !timer.Stop() {
+			return fmt.Errorf("%w: no reply within %s", ErrRelayHandshakeTimeout, relayHandshakeTimeout)
+		}
+		return err
+	}
+}
+
 func (s *server) clientHandshake(c *comm.Comm, deadline, firstMessageDeadline time.Time) (result handshakeResult, err error) {
 	send := func(message []byte) error {
 		if err := c.Connection().SetWriteDeadline(deadline); err != nil {
@@ -938,7 +964,9 @@ func ConnectToTCPServerWithCapabilityContext(ctx context.Context, address, passw
 			}
 			if err == nil {
 				var confirmation []byte
+				finishAdmission := closeOnRelayHandshakeTimeout(c)
 				confirmation, err = c.Receive()
+				err = finishAdmission(err)
 				if err == nil && bytes.Equal(confirmation, []byte("ok")) {
 					if !stopClose() || ctx.Err() != nil {
 						c.Close()
@@ -976,6 +1004,8 @@ func HandshakeTCPServer(c *comm.Comm, password, room string) (banner string, ipa
 // data-port capability advertised by an upgraded relay.
 func HandshakeTCPServerCapability(c *comm.Comm, password, room string) (banner string, ipaddr string, capability string, err error) {
 	defer func() { err = redact.Error(err, password, room) }()
+	finishHandshake := closeOnRelayHandshakeTimeout(c)
+	defer func() { err = finishHandshake(err) }()
 
 	// get PAKE connection with server to establish strong key to transfer info
 	A, err := pake.InitCurve(weakKey, 0, "siec")

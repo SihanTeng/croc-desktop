@@ -10,6 +10,10 @@
     "go.mod",
     "go.sum",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+    "testdata",
+    ".github/workflows/ci.yml",
+    ".github/workflows/release.yml"
   ]
 }

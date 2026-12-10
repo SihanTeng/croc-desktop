@@ -2,7 +2,9 @@
 
 This directory contains the `src` and `internal` library trees, module files,
 license and third-party notices from **schollz/croc v11.7.2**, commit
-`b58e88b7ef34d6cc4549fa431653212916c54988`.
+`b58e88b7ef34d6cc4549fa431653212916c54988`, plus the repository-root files
+that upstream's tests read (`README.md`, `testdata/` and two GitHub workflow
+files, which are never run from this nested directory).
 The exact module checksums and copied paths are in `UPSTREAM.json`.
 
 Upstream does not expose the acceptance, overwrite and progress callbacks the
@@ -23,6 +25,12 @@ The patch adds:
 - `Options.DisableTailcat`, set by the desktop to preserve its existing
   LAN/relay/proxy network routing. Unmodified CLI behavior is the default when
   this option is false and no hooks are installed.
+- A 30-second client deadline on relay authentication and room admission
+  (`tcp.ErrRelayHandshakeTimeout`). Upstream waits up to three hours for a relay
+  that accepts TCP but never replies, such as a dead relay reached through a
+  fake-IP proxy (Clash, Surge) that completes every connect.
+- A warm-up launch in upstream's `TestExecutableVersion`, whose 5s limit
+  otherwise includes a new executable's first-launch cost under a full run.
 
 Receive-path, archive, hash, handshake and overwrite validation are retained.
 Callbacks run after validation and do not bypass the overwrite eligibility gate.
@@ -38,7 +46,8 @@ python3 scripts/check-croc-source.py
 This downloads the exact upstream module through Go's checksum verification and
 compares every included file with the reviewed patch. CI runs this check and the
 upstream receive/security regression tests; nested-module tests are not included
-automatically in the desktop's `go test ./...`.
+automatically in the desktop's `go test ./...`. The full upstream suite also
+passes from this directory with `go test ./...` (about four minutes).
 
 For an engine update, update the root requirement and `UPSTREAM.json`, copy the
 listed paths from the checksum-verified module, and port the existing patch.

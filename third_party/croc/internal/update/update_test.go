@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func archiveFixture(t *testing.T, files map[string][]byte) []byte {
@@ -84,6 +85,14 @@ func writeFixture(t *testing.T, dir, tool string, binary []byte) string {
 
 func TestExecutableVersion(t *testing.T) {
 	binary := writeFixture(t, t.TempDir(), Croc, buildFixture(t, Croc, "11.7.0"))
+	// The first launch of a new executable can be slow (macOS assesses it
+	// before exec; a full parallel test run adds load). Launch it once outside
+	// executableVersion's 5s limit so the cases below time only the inspection.
+	warm, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	if output, err := exec.CommandContext(warm, binary, "--version").CombinedOutput(); err != nil {
+		t.Fatalf("warm up fixture: %v\n%s", err, output)
+	}
 	const banner = "+------------------------------------------------------------------+\n" +
 		"|                          help is needed                          |\n" +
 		"| I personally cover $320/month in server costs to keep croc free. |\n" +
