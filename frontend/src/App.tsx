@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { App as Backend } from "./api";
+import { warn } from "./errors";
+import { useSettings } from "./settingsStore";
+import { isLive } from "./transferState";
 import { useTransfer } from "./useTransfer";
 import { applyTheme } from "./theme";
 import { setLanguage, useT } from "./i18n";
@@ -101,43 +104,56 @@ function TabIcon({ name }: { name: string }) {
   }
 }
 
+/** typing into a field must never trigger app shortcuts */
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>("send");
   const [crocVersion, setCrocVersion] = useState("");
   const transfer = useTransfer();
+  const settings = useSettings();
   const t = useT();
 
-  // apply the persisted theme and language at startup
+  // apply the saved theme and language, and follow later changes
+  const theme = settings?.theme;
+  const language = settings?.language;
   useEffect(() => {
-    Backend.GetSettings()
-      .then((s) => {
-        applyTheme(s.theme);
-        setLanguage(s.language);
-      })
-      .catch(() => {});
-  }, []);
+    if (theme !== undefined) applyTheme(theme);
+  }, [theme]);
+  useEffect(() => {
+    if (language !== undefined) setLanguage(language);
+  }, [language]);
 
   useEffect(() => {
     Backend.GetAppInfo()
       .then((info) => setCrocVersion(info.crocVersion))
-      .catch(() => {});
+      .catch(warn("app info"));
   }, []);
 
-  // Esc cancels an in-flight transfer from anywhere in the app
+  // Esc cancels an in-flight transfer from anywhere in the app — but not
+  // while typing (IME composition or any editable field), and not when an
+  // overlay (prompt modal, camera scanner) is open: those own the key.
+  const { phase, starting, cancel } = transfer;
   useEffect(() => {
+    if (!starting && !isLive(phase)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key === "Escape" &&
-        (transfer.phase === "connecting" ||
-          transfer.phase === "waiting" ||
-          transfer.phase === "transferring")
-      ) {
-        Backend.CancelTransfer();
-      }
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (isEditable(e.target)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      cancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [transfer.phase]);
+  }, [phase, starting, cancel]);
+
+  const respond = (what: string, call: () => Promise<void>) => {
+    call().catch(warn(what));
+  };
 
   const navButtons = tabs.map((item) => (
     <button
@@ -172,7 +188,7 @@ export default function App() {
         </header>
         {/* views stay mounted (hidden) so their local state survives tab switches */}
         <div className={tab === "send" ? "" : "hidden"}>
-          <SendView transfer={transfer} />
+          <SendView transfer={transfer} visible={tab === "send"} />
         </div>
         <div className={tab === "receive" ? "" : "hidden"}>
           <ReceiveView transfer={transfer} />
@@ -184,7 +200,7 @@ export default function App() {
           <HistoryView />
         </div>
         <div className={tab === "logs" ? "" : "hidden"}>
-          <LogsView />
+          <LogsView visible={tab === "logs"} />
         </div>
         <div className={tab === "relay" ? "" : "hidden"}>
           <RelayView />
@@ -217,7 +233,7 @@ export default function App() {
         <AcceptModal
           payload={transfer.accept}
           onRespond={(ok) => {
-            Backend.RespondAccept(ok);
+            respond("respond accept", () => Backend.RespondAccept(ok));
             transfer.clearAccept();
             if (!ok) transfer.reset();
           }}
@@ -227,7 +243,7 @@ export default function App() {
         <OverwriteModal
           payload={transfer.overwrite}
           onRespond={(ok) => {
-            Backend.RespondOverwrite(ok);
+            respond("respond overwrite", () => Backend.RespondOverwrite(ok));
             transfer.clearOverwrite();
           }}
         />
@@ -236,7 +252,7 @@ export default function App() {
         <SASModal
           payload={transfer.sas}
           onRespond={(ok) => {
-            Backend.RespondSAS(ok);
+            respond("respond verification", () => Backend.RespondSAS(ok));
             transfer.clearSas();
           }}
         />
@@ -245,7 +261,7 @@ export default function App() {
         <ConfirmSendModal
           payload={transfer.confirm}
           onRespond={(ok) => {
-            Backend.RespondConfirm(ok);
+            respond("respond ask", () => Backend.RespondConfirm(ok));
             transfer.clearConfirm();
           }}
         />

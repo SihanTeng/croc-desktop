@@ -53,7 +53,10 @@ export function resolveLanguage(setting: string): string {
 }
 
 export function setLanguage(setting: string) {
-  current = resolveLanguage(setting);
+  const next = resolveLanguage(setting);
+  if (typeof document !== "undefined") document.documentElement.lang = next;
+  if (next === current) return;
+  current = next;
   emit();
 }
 
@@ -72,14 +75,19 @@ export function t(key: string, vars?: Record<string, string | number>): string {
   return msg;
 }
 
+function subscribe(cb: () => void) {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
+}
+
+function snapshot() {
+  return current;
+}
+
 /** React hook: t() that re-renders when the language changes */
 export function useT() {
-  useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => current
-  );
+  useSyncExternalStore(subscribe, snapshot);
   return t;
 }

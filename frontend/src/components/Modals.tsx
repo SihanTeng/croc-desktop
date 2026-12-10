@@ -2,6 +2,10 @@ import { AcceptPayload, ConfirmPayload, OverwritePayload, SASPayload, formatByte
 import { Modal } from "./Modal";
 import { FileTypeIcon } from "./FileRow";
 import { useT } from "../i18n";
+import { displayName } from "../text";
+
+// Escape on any of these prompts gives the safe answer (decline, skip, the
+// words differ, don't send), exactly as if that button had been pressed.
 
 const MAX_LISTED = 8;
 
@@ -17,6 +21,7 @@ export function AcceptModal({
   return (
     <Modal
       title={payload.isText ? t("modal.incomingText") : t("modal.incomingFiles")}
+      onEscape={() => onRespond(false)}
       footer={
         <>
           <button className="btn btn-ghost" onClick={() => onRespond(false)}>
@@ -29,7 +34,7 @@ export function AcceptModal({
       }
     >
       <p className="modal-sub">
-        {t("modal.from")} <code>{payload.senderId || t("modal.unknown")}</code>
+        {t("modal.from")} <code>{displayName(payload.senderId) || t("modal.unknown")}</code>
         {payload.totalFolders > 0 &&
           ` · ${payload.totalFolders === 1 ? t("modal.folder") : t("modal.folders", { n: payload.totalFolders })}`}
         {" · "}
@@ -41,8 +46,7 @@ export function AcceptModal({
             <li key={i}>
               <FileTypeIcon name={f.name} />
               <span className="file-name">
-                {f.folder && f.folder !== "." ? `${f.folder}/` : ""}
-                {f.name}
+                {displayName(f.folder && f.folder !== "." ? `${f.folder}/${f.name}` : f.name)}
               </span>
               <span className="file-size">{formatBytes(f.size)}</span>
             </li>
@@ -66,6 +70,7 @@ export function OverwriteModal({
   return (
     <Modal
       title={isResume ? t("modal.resumeTitle") : t("modal.overwriteTitle")}
+      onEscape={() => onRespond(false)}
       footer={
         <>
           <button className="btn btn-ghost" onClick={() => onRespond(false)}>
@@ -77,7 +82,7 @@ export function OverwriteModal({
         </>
       }
     >
-      <p className="modal-sub break-all">{payload.path}</p>
+      <p className="modal-sub break-all">{displayName(payload.path)}</p>
       {isResume && (
         <p className="modal-sub">
           {t("modal.percentPresent", { pct: payload.resumePct.toFixed(1) })}
@@ -100,6 +105,7 @@ export function SASModal({
   return (
     <Modal
       title={t("modal.sasTitle")}
+      onEscape={() => onRespond(false)}
       footer={
         <>
           <button className="btn btn-ghost" onClick={() => onRespond(false)}>
@@ -112,7 +118,7 @@ export function SASModal({
       }
     >
       <p className="sas-words">
-        <code>{payload.words[0]}</code> <code>{payload.words[1]}</code>
+        <code>{displayName(payload.words[0])}</code> <code>{displayName(payload.words[1])}</code>
       </p>
       <p className="modal-sub">{t("modal.sasHint")}</p>
     </Modal>
@@ -131,6 +137,7 @@ export function ConfirmSendModal({
   return (
     <Modal
       title={t("modal.askTitle")}
+      onEscape={() => onRespond(false)}
       footer={
         <>
           <button className="btn btn-ghost" onClick={() => onRespond(false)}>
@@ -144,7 +151,7 @@ export function ConfirmSendModal({
     >
       <p className="modal-sub">
         {t("modal.askRecipient")}{" "}
-        <code className="break-all">{payload.machineId || t("modal.unknown")}</code>
+        <code className="break-all">{displayName(payload.machineId) || t("modal.unknown")}</code>
       </p>
       <p className="modal-sub">{t("modal.askHint")}</p>
     </Modal>

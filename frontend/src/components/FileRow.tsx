@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { App as Backend, formatBytes } from "../api";
-import { decodeDataUrlText, maxTextPreview, previewKind } from "../filepreview";
+import { decodeDataUrlText, previewFor, previewKind } from "../filepreview";
+import { errMsg } from "../errors";
+import { displayName } from "../text";
 import { useT } from "../i18n";
 
 /* Shared file display: type icons, rows, and inline previews.
@@ -102,44 +104,42 @@ export function FileTypeIcon({ name, isDir = false }: { name: string; isDir?: bo
   );
 }
 
-/** inline media/text preview loaded from the backend as a data: URL */
-export function FilePreview({ path, name }: { path: string; name: string }) {
+/** inline media/text preview loaded from the backend as a data: URL. Only
+ * mounted while its row is open, so the data URL is released on collapse. */
+export function FilePreview({ path, name, size }: { path: string; name: string; size: number }) {
   const t = useT();
-  const kind = previewKind(name);
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const kind = previewFor(name, size);
+  const [loaded, setLoaded] = useState<{ path: string; url: string | null } | null>(null);
 
   useEffect(() => {
     if (!kind) return;
     let live = true;
     Backend.GetFileDataURL(path)
-      .then((u) => live && setDataUrl(u))
-      .catch(() => live && setFailed(true));
+      .then((url) => live && setLoaded({ path, url }))
+      .catch((e) => {
+        console.warn("preview:", errMsg(e));
+        if (live) setLoaded({ path, url: null });
+      });
     return () => {
       live = false;
     };
   }, [path, kind]);
 
-  if (failed) return <p className="hint recv-name">{t("receive.previewUnavailable")}</p>;
-  if (kind === "image" && dataUrl) return <img className="recv-media" src={dataUrl} alt={name} />;
-  if (kind === "video" && dataUrl) return <video className="recv-media" src={dataUrl} controls />;
-  if (kind === "audio" && dataUrl) return <audio className="recv-audio" src={dataUrl} controls />;
-  if (kind === "text" && dataUrl) return <TextPreview dataUrl={dataUrl} />;
-  return null;
+  const current = loaded && loaded.path === path ? loaded : null;
+  if (!kind || (current && current.url === null)) {
+    return <p className="hint recv-name">{t("receive.previewUnavailable")}</p>;
+  }
+  const dataUrl = current?.url;
+  if (!dataUrl) return null;
+  if (kind === "image") return <img className="recv-media" src={dataUrl} alt={displayName(name)} />;
+  if (kind === "video") return <video className="recv-media" src={dataUrl} controls />;
+  if (kind === "audio") return <audio className="recv-audio" src={dataUrl} controls />;
+  return <TextPreview dataUrl={dataUrl} />;
 }
 
 function TextPreview({ dataUrl }: { dataUrl: string }) {
   const text = useMemo(() => decodeDataUrlText(dataUrl), [dataUrl]);
   return <pre className="received-text">{text}</pre>;
-}
-
-/** can this row offer a preview? (large text files are listed, not previewed) */
-function previewable(name: string, path?: string, size?: number): boolean {
-  if (!path) return false;
-  const kind = previewKind(name);
-  if (!kind) return false;
-  if (kind === "text" && size != null && size > maxTextPreview) return false;
-  return true;
 }
 
 /** trash-can glyph for the remove action */
@@ -162,14 +162,15 @@ function TrashIcon() {
 }
 
 /** One shared file row: type icon, name, size, optional remove button, and an
- * expandable inline preview when a path is available. */
+ * inline preview that loads only when the user expands the row (and only for
+ * files within the preview size limits). Names are untrusted peer input and
+ * are rendered through displayName. */
 export function FileRow({
   name,
   path,
   size,
   isDir = false,
   onRemove,
-  defaultOpen = false,
   expandable = true,
 }: {
   name: string;
@@ -177,37 +178,43 @@ export function FileRow({
   size?: number;
   isDir?: boolean;
   onRemove?: () => void;
-  defaultOpen?: boolean;
   expandable?: boolean;
 }) {
-  const canPreview = expandable && previewable(name, path, size);
-  const [open, setOpen] = useState(defaultOpen && canPreview);
+  const t = useT();
+  const canPreview = expandable && !isDir && !!path && previewFor(name, size) !== null;
+  const [open, setOpen] = useState(false);
+  const shown = displayName(name);
   return (
     <div className="file-row-wrap">
       <div className="file-row">
         <FileTypeIcon name={name} isDir={isDir} />
-        <span className="file-name break-all" title={path ?? name}>
-          {name}
+        <span className="file-name break-all" title={displayName(path ?? name)}>
+          {shown}
         </span>
         {size != null && <span className="file-size">{formatBytes(size)}</span>}
         {canPreview && (
           <button
             className={`btn btn-ghost btn-sm file-row-toggle${open ? " file-row-toggle-open" : ""}`}
             onClick={() => setOpen((o) => !o)}
-            aria-label="Toggle preview"
+            aria-label={t("file.preview", { name: shown })}
+            aria-expanded={open}
           >
             ▸
           </button>
         )}
         {onRemove && (
-          <button className="btn btn-ghost btn-sm" onClick={onRemove} aria-label="Delete">
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={onRemove}
+            aria-label={t("file.remove", { name: shown })}
+          >
             <TrashIcon />
           </button>
         )}
       </div>
-      {open && canPreview && path && (
+      {open && canPreview && path && size != null && (
         <div className="file-row-preview">
-          <FilePreview path={path} name={name} />
+          <FilePreview path={path} name={name} size={size} />
         </div>
       )}
     </div>

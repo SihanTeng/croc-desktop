@@ -2,14 +2,12 @@
 // "dark") onto the document root so the CSS token overrides in
 // tokens.css ([data-theme="dark"]) take effect.
 
-import { Settings } from "./api";
-
 const media = window.matchMedia("(prefers-color-scheme: dark)");
-let current: Settings["theme"] = "system";
+let current = "system";
 
-export function applyTheme(theme: Settings["theme"]) {
+export function applyTheme(theme: string) {
   current = theme;
-  const dark = theme === "dark" || (theme === "system" && media.matches);
+  const dark = theme === "dark" || (theme !== "light" && media.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { App as Backend, LogEntry, onEvent } from "../api";
+import { errMsg } from "../errors";
+import { mergeLogs } from "../logs";
 import { useT } from "../i18n";
 
 // levelRank orders the levels; the filter keeps entries at or above it
-const levelRank: Record<LogEntry["level"], number> = { debug: 0, info: 1, warn: 2, error: 3 };
+const levelRank: Record<string, number> = { debug: 0, info: 1, warn: 2, error: 3 };
 
 const filters = [
   { id: 0, labelKey: "logs.all" },
@@ -12,36 +14,68 @@ const filters = [
   { id: 3, labelKey: "logs.error" },
 ] as const;
 
-// keep the client-side mirror the same size as the backend buffer
-const MAX_ENTRIES = 500;
+// how close to the end (px) still counts as "at the bottom"
+const BOTTOM_SLACK = 24;
 
-export default function LogsView() {
+export default function LogsView({ visible }: { visible: boolean }) {
   const [entries, setEntries] = useState<LogEntry[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const t = useT();
   const [minLevel, setMinLevel] = useState<number>(0);
   const listRef = useRef<HTMLDivElement>(null);
+  // follow the tail only while the user has not scrolled up
+  const atBottom = useRef(true);
 
   useEffect(() => {
+    // Subscribe before taking the snapshot so nothing logged in between is
+    // lost; entries that show up in both are merged by id.
+    let buffered: LogEntry[] | null = [];
+    const off = onEvent<LogEntry>("log:entry", (entry) => {
+      if (!entry) return;
+      if (buffered) buffered.push(entry);
+      else setEntries((prev) => mergeLogs(prev, [entry]));
+    });
+    const flush = (snapshot: LogEntry[]) => {
+      const pending = buffered ?? [];
+      buffered = null;
+      setEntries((prev) => mergeLogs(mergeLogs(prev, snapshot), pending));
+    };
     Backend.GetLogs()
-      .then((l) => setEntries(l ?? []))
-      .catch(() => {});
-    return onEvent<LogEntry>("log:entry", (entry) =>
-      setEntries((prev) => [...prev, entry].slice(-MAX_ENTRIES))
-    );
+      .then((l) => flush(l ?? []))
+      .catch((e) => {
+        console.warn("loading logs:", errMsg(e));
+        flush([]);
+      });
+    return off;
   }, []);
 
-  // follow the tail as new entries stream in
-  useEffect(() => {
+  const onScroll = () => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [entries, minLevel]);
+    if (el) atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
+  };
+
+  // keep following the tail as entries stream in (and when the tab is shown)
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && visible && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [entries, minLevel, visible]);
+
+  const changeLevel = (level: number) => {
+    atBottom.current = true;
+    setMinLevel(level);
+  };
 
   const clear = useCallback(async () => {
-    await Backend.ClearLogs();
-    setEntries([]);
+    setError(null);
+    try {
+      await Backend.ClearLogs();
+      setEntries([]);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   }, []);
 
-  const shown = entries.filter((e) => levelRank[e.level] >= minLevel);
+  const shown = entries.filter((e) => (levelRank[e.level] ?? 0) >= minLevel);
 
   return (
     <div className="view">
@@ -53,7 +87,7 @@ export default function LogsView() {
               <button
                 key={f.id}
                 className={minLevel === f.id ? "segment segment-active" : "segment"}
-                onClick={() => setMinLevel(f.id)}
+                onClick={() => changeLevel(f.id)}
               >
                 {t(f.labelKey)}
               </button>
@@ -61,15 +95,16 @@ export default function LogsView() {
           </div>
           {entries.length > 0 && (
             <button className="btn btn-ghost btn-sm" onClick={clear}>
-              Clear logs
+              {t("logs.clear")}
             </button>
           )}
         </div>
       </div>
+      {error && <p className="error-text">{error}</p>}
       {shown.length === 0 ? (
         <p className="hint">{entries.length === 0 ? t("logs.empty") : t("logs.nothingAtLevel")}</p>
       ) : (
-        <div className="logs-list" ref={listRef}>
+        <div className="logs-list" ref={listRef} onScroll={onScroll}>
           {shown.map((e) => (
             <div className="log-row" key={e.id}>
               <span className="log-time">

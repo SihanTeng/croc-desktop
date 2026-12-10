@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import { App as Backend, RelayState, onEvent } from "../api";
+import { errMsg, warn } from "../errors";
 import { useT } from "../i18n";
-
-function errMsg(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
 
 export default function RelayView() {
   const t = useT();
@@ -15,9 +11,7 @@ export default function RelayView() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Backend.GetRelayState()
-      .then(setState)
-      .catch(() => {});
+    Backend.GetRelayState().then(setState).catch(warn("relay state"));
     return onEvent<RelayState>("relay:state", (s) => {
       setState(s);
       if (s.error) setError(s.error);
@@ -55,7 +49,10 @@ export default function RelayView() {
         </div>
         {state.running && (
           <p className="hint">
-            {t("relay.hint")} <code>&lt;this-machine-ip&gt;:{firstPort}</code>
+            {t("relay.hint")}{" "}
+            <code>
+              &lt;{t("relay.thisMachineIp")}&gt;:{firstPort}
+            </code>
           </p>
         )}
       </div>

@@ -1,65 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { App as Backend, copyToClipboard, Settings } from "../api";
+import { App as Backend, copyToClipboard } from "../api";
 import { TransferModel } from "../useTransfer";
+import { isFinished, isLive } from "../transferState";
+import { errMsg, warn } from "../errors";
+import { setSavedCodes, useSettings } from "../settingsStore";
 import { useT } from "../i18n";
+import { displayName } from "../text";
 import { FileRow } from "../components/FileRow";
 import CameraScan from "../components/CameraScan";
 import { StatusCard } from "./SendView";
 
-function errMsg(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
 export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
   const [code, setCode] = useState("");
-  const [outDir, setOutDir] = useState("");
+  // a folder the user picked or typed in this session; otherwise the
+  // download folder follows Settings
+  const [chosenDir, setChosenDir] = useState<string | null>(null);
+  const [defaultDir, setDefaultDir] = useState("");
+  // the folder the current/last transfer was started with
+  const [usedDir, setUsedDir] = useState("");
   const [startError, setStartError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [codesError, setCodesError] = useState<string | null>(null);
+  const [copied, setCopied] = useState<boolean | null>(null);
   const [imgMsg, setImgMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [imgBusy, setImgBusy] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const settings = useSettings();
   const viewRef = useRef<HTMLDivElement>(null);
   const t = useT();
 
   const active = transfer.direction === "receive" && transfer.phase !== "idle";
+  const busy = transfer.starting || isLive(transfer.phase);
 
   useEffect(() => {
-    Backend.GetSettings()
-      .then((s) => {
-        setSettings(s);
-        if (s.downloadDir) return s.downloadDir;
-        return Backend.GetDefaultDownloadDir();
-      })
-      .then(setOutDir)
-      .catch(() => {});
+    Backend.GetDefaultDownloadDir().then(setDefaultDir).catch(warn("default download folder"));
   }, []);
 
+  const outDir = chosenDir ?? (settings?.downloadDir || defaultDir);
   const savedCodes = settings?.savedCodes ?? [];
 
   const saveCode = async () => {
-    if (!settings) return;
     const c = code.trim();
     if (c.length < 6 || savedCodes.some((x) => x.code === c)) return;
-    const next = { ...settings, savedCodes: [...savedCodes, { name: c, code: c }] };
+    setCodesError(null);
     try {
-      await Backend.SaveSettings(next);
-      setSettings(next);
-    } catch {
-      /* settings validation errors surface in Settings view */
+      await setSavedCodes([...savedCodes, { name: c, code: c }]);
+    } catch (e) {
+      setCodesError(errMsg(e));
     }
   };
 
   const removeCode = async (c: string) => {
-    if (!settings) return;
-    const next = { ...settings, savedCodes: savedCodes.filter((x) => x.code !== c) };
+    setCodesError(null);
     try {
-      await Backend.SaveSettings(next);
-      setSettings(next);
-    } catch {
-      /* ignore */
+      await setSavedCodes(savedCodes.filter((x) => x.code !== c));
+    } catch (e) {
+      setCodesError(errMsg(e));
     }
   };
 
@@ -136,32 +131,35 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
   };
 
   const browse = async () => {
-    const dir = await Backend.PickDirectory();
-    if (dir) setOutDir(dir);
+    try {
+      const dir = await Backend.PickDirectory();
+      if (dir) setChosenDir(dir);
+    } catch (e) {
+      setStartError(errMsg(e));
+    }
   };
 
   const start = async () => {
+    if (busy) return;
     setStartError(null);
-    setStarting(true);
-    try {
+    const dir = outDir;
+    setUsedDir(dir);
+    const outcome = await transfer.run("receive", async (isCancelled) => {
       // accept anything pasteable: bare code, "croc <code>", "CROC_SECRET=…",
       // or a share link carrying the code
       const normalized = await Backend.NormalizeCode(code);
       if (normalized !== code.trim()) setCode(normalized);
-      await Backend.StartReceive(normalized, outDir);
-      transfer.begin("receive", "");
-    } catch (e) {
-      setStartError(errMsg(e));
-    } finally {
-      setStarting(false);
-    }
+      if (isCancelled()) throw new Error("cancelled");
+      await Backend.StartReceive(normalized, dir);
+      return "";
+    });
+    if (!outcome.ok && !outcome.cancelled) setStartError(outcome.error);
   };
 
   const copyText = async () => {
     if (transfer.result?.text) {
-      await copyToClipboard(transfer.result.text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setCopied(await copyToClipboard(transfer.result.text));
+      setTimeout(() => setCopied(null), 1500);
     }
   };
 
@@ -174,18 +172,24 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
             <pre className="received-text">{transfer.result.text}</pre>
             <div className="btn-row">
               <button className="btn btn-ghost btn-sm" onClick={copyText}>
-                {copied ? t("common.copied") : t("receive.copyText")}
+                {copied === null
+                  ? t("receive.copyText")
+                  : copied
+                    ? t("common.copied")
+                    : t("common.copyFailed")}
               </button>
             </div>
           </div>
         ) : (
           <div>
             <p className="status status-ok">{t("status.complete")}</p>
-            <p className="hint break-all">{t("receive.savedTo", { dir: outDir })}</p>
+            <p className="hint break-all">
+              {t("receive.savedTo", { dir: displayName(usedDir || outDir) })}
+            </p>
             {transfer.result?.files && transfer.result.files.length > 0 && (
               <div className="recv-files file-rows">
                 {transfer.result.files.map((f) => (
-                  <FileRow key={f.path} name={f.name} path={f.path} size={f.size} defaultOpen />
+                  <FileRow key={f.path} name={f.name} path={f.path} size={f.size} />
                 ))}
               </div>
             )}
@@ -196,14 +200,9 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
     return (
       <div className="view">
         <h2 className="view-title">{t("receive.title")}</h2>
-        <StatusCard
-          transfer={transfer}
-          onCancel={() => Backend.CancelTransfer()}
-          doneContent={doneContent}
-        />
-        {(transfer.phase === "done" ||
-          transfer.phase === "error" ||
-          transfer.phase === "cancelled") && (
+        <StatusCard transfer={transfer} onCancel={transfer.cancel} doneContent={doneContent} />
+        {startError && <p className="error-text">{startError}</p>}
+        {isFinished(transfer.phase) && (
           <button className="btn btn-primary" onClick={transfer.reset}>
             {t("receive.another")}
           </button>
@@ -222,7 +221,9 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
           placeholder={t("receive.codePlaceholder")}
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && code.trim() && start()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && code.trim().length >= 6) start();
+          }}
           autoFocus
         />
       </label>
@@ -255,6 +256,7 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
           </div>
         )}
       </div>
+      {codesError && <p className="error-text">{codesError}</p>}
 
       <div className="qr-row">
         <span className="hint">{t("receive.qrHint")}</span>
@@ -289,7 +291,7 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
       <label className="field">
         <span className="field-label">{t("receive.saveTo")}</span>
         <div className="input-row">
-          <input className="input" value={outDir} onChange={(e) => setOutDir(e.target.value)} />
+          <input className="input" value={outDir} onChange={(e) => setChosenDir(e.target.value)} />
           <button className="btn btn-ghost" onClick={browse}>
             {t("common.browse")}
           </button>
@@ -297,13 +299,14 @@ export default function ReceiveView({ transfer }: { transfer: TransferModel }) {
       </label>
 
       {startError && <p className="error-text">{startError}</p>}
+      {busy && <p className="hint">{t("common.transferRunning")}</p>}
 
       <button
         className="btn btn-primary btn-lg"
-        disabled={starting || code.trim().length < 6}
+        disabled={busy || code.trim().length < 6}
         onClick={start}
       >
-        {starting ? t("receive.connecting") : t("receive.receive")}
+        {t("receive.receive")}
       </button>
     </div>
   );

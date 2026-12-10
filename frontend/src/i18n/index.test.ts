@@ -42,6 +42,14 @@ describe("i18n", () => {
     expect(getLanguage()).toBe("en");
   });
 
+  it("every locale has exactly the English keys", () => {
+    const files = import.meta.glob("./locales/*.json", { eager: true, import: "default" });
+    const en = Object.keys(files["./locales/en.json"] as object).sort();
+    for (const [path, messages] of Object.entries(files)) {
+      expect(Object.keys(messages as object).sort(), path).toEqual(en);
+    }
+  });
+
   it("ships the mainstream locales", () => {
     for (const l of ["en", "zh-CN", "zh-TW", "es", "fr", "de", "ja"]) {
       expect(availableLanguages).toContain(l);

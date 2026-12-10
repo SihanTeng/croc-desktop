@@ -1,5 +1,6 @@
 import { ProgressPayload, formatBytes } from "../api";
 import { useT } from "../i18n";
+import { displayName } from "../text";
 
 export default function ProgressBar({ progress }: { progress: ProgressPayload }) {
   const t = useT();
@@ -8,7 +9,7 @@ export default function ProgressBar({ progress }: { progress: ProgressPayload })
   return (
     <div className="progress-wrap">
       <div className="progress-meta">
-        <span className="progress-filename">{progress.filename}</span>
+        <span className="progress-filename">{displayName(progress.filename)}</span>
         <span className="progress-bytes">
           {formatBytes(progress.bytesDone)} / {formatBytes(progress.bytesTotal)}
         </span>

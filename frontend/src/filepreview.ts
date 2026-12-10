@@ -1,4 +1,4 @@
-// Pure helpers for received-file previews, extracted for unit testing.
+// Pure helpers for file previews, extracted for unit testing.
 
 export type PreviewKind = "image" | "video" | "audio" | "text";
 
@@ -31,12 +31,29 @@ const previewExts: Record<string, PreviewKind> = {
   csv: "text",
 };
 
-// text previews larger than this would bog down the DOM; just list them
-export const maxTextPreview = 256 * 1024;
+// Previews travel from the backend as base64 data: URLs (≈4/3 of the file
+// size, held in memory while the row is open). Larger files are listed but
+// not previewed.
+export const previewLimits: Record<PreviewKind, number> = {
+  text: 256 * 1024,
+  image: 20 * 1024 * 1024,
+  audio: 64 * 1024 * 1024,
+  video: 64 * 1024 * 1024,
+};
 
 export function previewKind(name: string): PreviewKind | null {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   return previewExts[ext] ?? null;
+}
+
+/**
+ * The preview kind for a file of this name and size, or null when it has no
+ * preview: unknown type, unknown size, or over the kind's limit.
+ */
+export function previewFor(name: string, size: number | null | undefined): PreviewKind | null {
+  const kind = previewKind(name);
+  if (!kind || size == null || size < 0) return null;
+  return size <= previewLimits[kind] ? kind : null;
 }
 
 export function decodeDataUrlText(dataUrl: string): string {

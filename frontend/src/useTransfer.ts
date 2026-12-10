@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
   AcceptPayload,
+  App as Backend,
   ConfirmPayload,
   DonePayload,
   OverwritePayload,
@@ -11,26 +12,27 @@ import {
   TransferStateName,
   onEvent,
 } from "./api";
+import { errMsg, warn } from "./errors";
+import { t as t_ } from "./i18n";
+import { Direction, TransferData, initialTransfer, isLive, transferReducer } from "./transferState";
 
-export type Direction = "send" | "receive";
+export type { Direction, Phase } from "./transferState";
 
-export type Phase = TransferStateName | "idle" | "done" | "error";
+export type StartOutcome =
+  { ok: true; code: string } | { ok: false; cancelled: boolean; error: string };
 
-export interface TransferModel {
-  direction: Direction | null;
-  phase: Phase;
-  code: string;
-  progress: ProgressPayload | null;
-  lastProgressAt: number | null;
-  accept: AcceptPayload | null;
-  overwrite: OverwritePayload | null;
-  sas: SASPayload | null;
-  confirm: ConfirmPayload | null;
-  share: ShareInfo | null;
-  stored: StoredResult | null;
-  result: DonePayload | null;
-  error: string | null;
-  begin: (direction: Direction, code: string) => void;
+export interface TransferModel extends TransferData {
+  /**
+   * Start a transfer: shows the connecting state (with Cancel) at once, then
+   * awaits start(). start receives isCancelled so it can stop before the
+   * backend call when the user already cancelled. Never rejects.
+   */
+  run: (
+    direction: Direction,
+    start: (isCancelled: () => boolean) => Promise<string>
+  ) => Promise<StartOutcome>;
+  /** cancel the running (or still starting) transfer */
+  cancel: () => void;
   clearAccept: () => void;
   clearOverwrite: () => void;
   clearSas: () => void;
@@ -39,102 +41,80 @@ export interface TransferModel {
   reset: () => void;
 }
 
-interface TransferData {
-  direction: Direction | null;
-  phase: Phase;
-  code: string;
-  progress: ProgressPayload | null;
-  lastProgressAt: number | null;
-  accept: AcceptPayload | null;
-  overwrite: OverwritePayload | null;
-  sas: SASPayload | null;
-  confirm: ConfirmPayload | null;
-  share: ShareInfo | null;
-  stored: StoredResult | null;
-  result: DonePayload | null;
-  error: string | null;
-}
-
-const initial: TransferData = {
-  direction: null,
-  phase: "idle",
-  code: "",
-  progress: null,
-  lastProgressAt: null,
-  accept: null,
-  overwrite: null,
-  sas: null,
-  confirm: null,
-  share: null,
-  stored: null,
-  result: null,
-  error: null,
-};
-
-// prompts that cannot outlive the transfer
-const noPrompts = { accept: null, overwrite: null, sas: null, confirm: null };
-
 // useTransfer subscribes to the backend transfer events once, at the app
 // root. Only one transfer can run at a time, so this is a single global
 // model shared by the Send and Receive views.
 export function useTransfer(): TransferModel {
-  const [t, setT] = useState<TransferData>(initial);
+  const [t, dispatch] = useReducer(transferReducer, initialTransfer);
+  const cancelRequested = useRef(false);
+  // whether a transfer is starting or running, for run()'s guard
+  const busy = useRef(false);
+  useEffect(() => {
+    busy.current = t.starting || isLive(t.phase);
+  }, [t.starting, t.phase]);
 
   useEffect(() => {
     const offs = [
-      onEvent<TransferStateName>("transfer:state", (state) =>
-        setT((p) => ({ ...p, phase: state, ...(state === "cancelled" ? noPrompts : {}) }))
-      ),
+      onEvent<TransferStateName>("transfer:state", (state) => dispatch({ type: "state", state })),
       onEvent<ProgressPayload>("transfer:progress", (progress) =>
-        setT((p) => ({ ...p, progress, lastProgressAt: Date.now(), phase: "transferring" }))
+        dispatch({ type: "progress", progress, at: Date.now() })
       ),
-      onEvent<AcceptPayload>("transfer:accept", (accept) => setT((p) => ({ ...p, accept }))),
-      onEvent<OverwritePayload>("transfer:overwrite", (overwrite) =>
-        setT((p) => ({ ...p, overwrite }))
+      onEvent<AcceptPayload>("transfer:accept", (payload) => dispatch({ type: "accept", payload })),
+      onEvent<OverwritePayload>("transfer:overwrite", (payload) =>
+        dispatch({ type: "overwrite", payload })
       ),
-      onEvent<SASPayload>("transfer:sas", (sas) => setT((p) => ({ ...p, sas }))),
-      onEvent<ConfirmPayload>("transfer:confirm", (confirm) => setT((p) => ({ ...p, confirm }))),
-      onEvent<ShareInfo>("transfer:share", (share) => setT((p) => ({ ...p, share }))),
-      onEvent<StoredResult>("transfer:stored", (stored) => setT((p) => ({ ...p, stored }))),
-      onEvent<DonePayload>("transfer:done", (result) =>
-        setT((p) => ({
-          ...p,
-          ...noPrompts,
-          result,
-          phase: "done",
-          progress: null,
-          lastProgressAt: null,
-        }))
+      onEvent<SASPayload>("transfer:sas", (payload) => dispatch({ type: "sas", payload })),
+      onEvent<ConfirmPayload>("transfer:confirm", (payload) =>
+        dispatch({ type: "confirm", payload })
       ),
-      onEvent<string>("transfer:error", (error) =>
-        setT((p) => ({ ...p, ...noPrompts, error, phase: "error" }))
-      ),
+      onEvent<ShareInfo>("transfer:share", (share) => dispatch({ type: "share", share })),
+      onEvent<StoredResult>("transfer:stored", (stored) => dispatch({ type: "stored", stored })),
+      onEvent<DonePayload>("transfer:done", (result) => dispatch({ type: "done", result })),
+      onEvent<string>("transfer:error", (error) => dispatch({ type: "error", error })),
     ];
     return () => offs.forEach((off) => off());
   }, []);
 
-  const begin = useCallback((direction: Direction, code: string) => {
-    setT((p) => {
-      // The backend emits its first state (e.g. "waiting" for a send)
-      // synchronously with the start call, and over the server-mode HTTP+WS
-      // transport that event can land before the call's promise resolves.
-      // Don't regress an already-live phase back to "connecting".
-      const live = p.phase === "connecting" || p.phase === "waiting" || p.phase === "transferring";
-      // the share event is emitted before the start call returns
-      const share = p.share && p.share.code === code ? p.share : null;
-      return { ...initial, direction, code, share, phase: live ? p.phase : "connecting" };
-    });
+  const cancel = useCallback(() => {
+    cancelRequested.current = true;
+    Backend.CancelTransfer().catch(warn("cancel transfer"));
   }, []);
-  const clearAccept = useCallback(() => setT((p) => ({ ...p, accept: null })), []);
-  const clearOverwrite = useCallback(() => setT((p) => ({ ...p, overwrite: null })), []);
-  const clearSas = useCallback(() => setT((p) => ({ ...p, sas: null })), []);
-  const clearConfirm = useCallback(() => setT((p) => ({ ...p, confirm: null })), []);
-  const setShare = useCallback((share: ShareInfo | null) => setT((p) => ({ ...p, share })), []);
-  const reset = useCallback(() => setT(initial), []);
+
+  const run = useCallback<TransferModel["run"]>(async (direction, start) => {
+    // one transfer at a time: starting another would clobber this model
+    if (busy.current) {
+      return { ok: false, cancelled: false, error: t_("common.transferRunning") };
+    }
+    busy.current = true;
+    cancelRequested.current = false;
+    dispatch({ type: "begin", direction });
+    try {
+      const code = await start(() => cancelRequested.current);
+      dispatch({ type: "started", code });
+      // a cancel that came before the backend had a transfer context was a
+      // no-op there; repeat it now that the transfer exists
+      if (cancelRequested.current) {
+        Backend.CancelTransfer().catch(warn("cancel transfer"));
+      }
+      return { ok: true, code };
+    } catch (e) {
+      const cancelled = cancelRequested.current;
+      dispatch({ type: "startFailed", cancelled });
+      return { ok: false, cancelled, error: errMsg(e) };
+    }
+  }, []);
+
+  const clearAccept = useCallback(() => dispatch({ type: "accept", payload: null }), []);
+  const clearOverwrite = useCallback(() => dispatch({ type: "overwrite", payload: null }), []);
+  const clearSas = useCallback(() => dispatch({ type: "sas", payload: null }), []);
+  const clearConfirm = useCallback(() => dispatch({ type: "confirm", payload: null }), []);
+  const setShare = useCallback((share: ShareInfo | null) => dispatch({ type: "share", share }), []);
+  const reset = useCallback(() => dispatch({ type: "reset" }), []);
 
   return {
     ...t,
-    begin,
+    run,
+    cancel,
     clearAccept,
     clearOverwrite,
     clearSas,

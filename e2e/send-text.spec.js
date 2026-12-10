@@ -37,7 +37,7 @@ test("send text: code card, copy command, peer receives, send again", async ({ p
 
 test("text limit is visible and oversize text does not start a transfer", async ({ page }) => {
   await freshAppPage(page);
-  await expect(page.locator(".rail-foot")).toHaveText(/^croc v\d+\.\d+\.\d+$/);
+  await expect(page.locator(".rail-foot")).toHaveText(/^croc v\d+\.\d+\.\d+(\+[0-9A-Za-z.-]+)?$/);
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await expect(page.getByText("Up to 1 MiB of text.", { exact: false })).toBeVisible();
   await page.locator(".text-input").fill("x".repeat(1024 * 1024 + 1));

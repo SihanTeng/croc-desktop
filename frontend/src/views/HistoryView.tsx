@@ -2,19 +2,25 @@ import { useCallback, useEffect, useState } from "react";
 import { App as Backend, HistoryItem, StoreReceipt, formatBytes, onEvent } from "../api";
 import { FileRow } from "../components/FileRow";
 import { formatExpiry } from "../components/CodeDisplay";
+import { errMsg, warn } from "../errors";
 import { useT } from "../i18n";
+import { displayName } from "../text";
 
 // file names rendered per entry before collapsing into "…and N more"
 const MAX_SHOWN = 5;
 
 export default function HistoryView() {
   const [items, setItems] = useState<HistoryItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const t = useT();
 
   const load = useCallback(() => {
     Backend.GetHistory()
       .then((h) => setItems(h ?? []))
-      .catch(() => setItems([]));
+      .catch((e) => {
+        warn("loading history")(e);
+        setItems([]);
+      });
   }, []);
 
   useEffect(() => {
@@ -31,7 +37,12 @@ export default function HistoryView() {
   }, [load]);
 
   const clear = async () => {
-    await Backend.ClearHistory();
+    setError(null);
+    try {
+      await Backend.ClearHistory();
+    } catch (e) {
+      setError(errMsg(e));
+    }
     load();
   };
 
@@ -46,6 +57,7 @@ export default function HistoryView() {
           </button>
         )}
       </div>
+      {error && <p className="error-text">{error}</p>}
       {items === null ? (
         <p className="hint">{t("common.loading")}</p>
       ) : items.length === 0 ? (
@@ -63,10 +75,12 @@ export default function HistoryView() {
 
 function HistoryRow({ item }: { item: HistoryItem }) {
   const t = useT();
-  const when = new Date(item.time).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  // GetHistory decodes time into a Date; event payloads carry the RFC 3339 string
+  const time = new Date(item.time);
+  const valid = !isNaN(time.getTime());
+  const when = valid
+    ? time.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+    : "";
   const extra = (item.totalFiles ?? 0) - Math.min(item.files?.length ?? 0, MAX_SHOWN);
   return (
     <li className="history-item">
@@ -83,10 +97,10 @@ function HistoryRow({ item }: { item: HistoryItem }) {
           item.totalSize != null &&
           item.totalSize > 0 && <span className="history-size">{formatBytes(item.totalSize)}</span>
         )}
-        <span className={`history-status history-status-${t(`history.status.${item.status}`)}`}>
+        <span className={`history-status history-status-${item.status}`}>
           {t(`history.status.${item.status}`)}
         </span>
-        <time className="history-time" dateTime={item.time}>
+        <time className="history-time" dateTime={valid ? time.toISOString() : undefined}>
           {when}
         </time>
       </div>
@@ -101,7 +115,7 @@ function HistoryRow({ item }: { item: HistoryItem }) {
         </div>
       )}
       {item.dir && item.status === "completed" && (
-        <p className="hint break-all">{t("receive.savedTo", { dir: item.dir })}</p>
+        <p className="hint break-all">{t("receive.savedTo", { dir: displayName(item.dir) })}</p>
       )}
     </li>
   );
@@ -118,7 +132,10 @@ function StoredUploads() {
   const load = useCallback(() => {
     Backend.GetStoredTransfers()
       .then((r) => setItems(r ?? []))
-      .catch(() => setItems([]));
+      .catch((e) => {
+        warn("loading stored uploads")(e);
+        setItems([]);
+      });
   }, []);
 
   useEffect(() => {
@@ -134,7 +151,7 @@ function StoredUploads() {
       await Backend.RevokeStoredTransfer(id);
       load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errMsg(e));
     } finally {
       setBusy(null);
     }

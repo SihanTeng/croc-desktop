@@ -1,18 +1,22 @@
-import { useEffect, useState } from "react";
-import { App as Backend, onEvent } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { App as Backend, PathInfo, onEvent } from "../api";
 import { TransferModel } from "../useTransfer";
+import { isFinished, isLive } from "../transferState";
+import { errMsg, warn } from "../errors";
 import { useT } from "../i18n";
 import DropZone from "../components/DropZone";
 import CodeDisplay, { StoredDisplay } from "../components/CodeDisplay";
 import ProgressBar from "../components/ProgressBar";
 import { FileRow } from "../components/FileRow";
 
-function errMsg(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  return String(e);
-}
-
-export default function SendView({ transfer }: { transfer: TransferModel }) {
+export default function SendView({
+  transfer,
+  visible,
+}: {
+  transfer: TransferModel;
+  /** the Send tab is the one on screen */
+  visible: boolean;
+}) {
   const [mode, setMode] = useState<"files" | "text">("files");
   // stored: upload an encrypted copy for later download (croc send --store)
   const [stored, setStored] = useState(false);
@@ -21,35 +25,56 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
   const [paths, setPaths] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [startError, setStartError] = useState<string | null>(null);
-  const [starting, setStarting] = useState(false);
   const t = useT();
 
   const active = transfer.direction === "send" && transfer.phase !== "idle";
+  const busy = transfer.starting || isLive(transfer.phase);
 
-  // native file drops arrive as paths from the backend
+  const addPaths = (added: string[]) =>
+    setPaths((p) => Array.from(new Set([...p, ...added.filter(Boolean)])));
+
+  // Native file drops arrive as paths from the backend. They only count when
+  // the Send form is what the user is looking at: not from another tab, and
+  // not while a transfer runs (the list would silently change underneath).
+  const acceptsDrops = visible && !active && !busy;
+  const acceptsDropsRef = useRef(acceptsDrops);
+  useEffect(() => {
+    acceptsDropsRef.current = acceptsDrops;
+  }, [acceptsDrops]);
   useEffect(() => {
     return onEvent<string[]>("files:dropped", (dropped) => {
-      setPaths((p) => Array.from(new Set([...p, ...dropped])));
+      if (!acceptsDropsRef.current || !dropped?.length) return;
+      setMode("files");
+      setPaths((p) => Array.from(new Set([...p, ...dropped.filter(Boolean)])));
     });
   }, []);
 
   const addFiles = async () => {
-    const picked = await Backend.PickFiles();
-    if (picked?.length) setPaths((p) => Array.from(new Set([...p, ...picked])));
+    try {
+      const picked = await Backend.PickFiles();
+      if (picked?.length) addPaths(picked);
+    } catch (e) {
+      setStartError(errMsg(e));
+    }
   };
   const addFolder = async () => {
-    const dir = await Backend.PickDirectory();
-    if (dir) setPaths((p) => (p.includes(dir) ? p : [...p, dir]));
+    try {
+      const dir = await Backend.PickDirectory();
+      if (dir) addPaths([dir]);
+    } catch (e) {
+      setStartError(errMsg(e));
+    }
   };
   const removePath = (path: string) => setPaths((p) => p.filter((x) => x !== path));
 
-  // folder icons: resolve which picked paths are directories
-  const [dirSet, setDirSet] = useState<Set<string>>(new Set());
+  // folder icons and sizes (for preview limits) of the picked paths
+  const [info, setInfo] = useState<Map<string, PathInfo>>(new Map());
   useEffect(() => {
+    if (paths.length === 0) return;
     let live = true;
-    Backend.PathsIsDir(paths)
-      .then((dirs) => live && setDirSet(new Set(dirs)))
-      .catch(() => {});
+    Backend.StatPaths(paths)
+      .then((list) => live && setInfo(new Map((list ?? []).map((i) => [i.path, i]))))
+      .catch(warn("stat paths"));
     return () => {
       live = false;
     };
@@ -60,29 +85,28 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
   const codeTooShort = !storing && code !== "" && code.length < 6;
 
   const start = async () => {
+    if (busy) return;
     setStartError(null);
-    setStarting(true);
-    try {
-      if (storing) {
+    const asStored = storing;
+    setSentStored(asStored);
+    const outcome = await transfer.run("send", async () => {
+      if (asStored) {
         await Backend.StartStoredSend(paths);
-        setSentStored(true);
-        transfer.begin("send", "");
-        return;
+        return "";
       }
-      setSentStored(false);
-      const started =
-        mode === "files"
-          ? await Backend.StartSendWithCode(paths, code)
-          : await Backend.StartSendTextWithCode(text, code);
-      transfer.begin("send", started);
+      return mode === "files"
+        ? Backend.StartSendWithCode(paths, code)
+        : Backend.StartSendTextWithCode(text, code);
+    });
+    if (!outcome.ok) {
+      if (!outcome.cancelled) setStartError(outcome.error);
+      return;
+    }
+    if (!asStored && outcome.code) {
       // the share event usually arrives first; fetch it if it did not
       Backend.GetShareInfo()
-        .then((info) => info && info.code === started && transfer.setShare(info))
-        .catch(() => {});
-    } catch (e) {
-      setStartError(errMsg(e));
-    } finally {
-      setStarting(false);
+        .then((share) => share && share.code === outcome.code && transfer.setShare(share))
+        .catch(warn("share info"));
     }
   };
 
@@ -94,30 +118,28 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
   };
 
   if (active) {
+    const finished = isFinished(transfer.phase);
     return (
       <div className="view">
         <h2 className="view-title">{t("send.title")}</h2>
-        {sentStored ? (
-          transfer.stored && <StoredDisplay stored={transfer.stored} />
-        ) : (
-          <CodeDisplay code={transfer.code} share={transfer.share} />
-        )}
+        {sentStored
+          ? transfer.stored && <StoredDisplay stored={transfer.stored} />
+          : transfer.code && <CodeDisplay code={transfer.code} share={transfer.share} />}
         <StatusCard
           transfer={transfer}
-          onCancel={() => Backend.CancelTransfer()}
+          onCancel={transfer.cancel}
           doneContent={
             sentStored ? <p className="status status-ok">{t("stored.uploaded")}</p> : undefined
           }
         />
-        {(transfer.phase === "done" ||
-          transfer.phase === "error" ||
-          transfer.phase === "cancelled") && (
+        {startError && <p className="error-text">{startError}</p>}
+        {finished && (
           <div className="btn-row">
             <button className="btn btn-primary" onClick={startOver}>
               {t("send.another")}
             </button>
             {transfer.phase === "done" && (
-              <button className="btn btn-ghost" disabled={starting} onClick={start}>
+              <button className="btn btn-ghost" disabled={busy} onClick={start}>
                 {t(
                   sentStored
                     ? "stored.uploadAgain"
@@ -185,15 +207,19 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
           </DropZone>
           {paths.length > 0 && (
             <div className="file-list file-rows">
-              {paths.map((p) => (
-                <FileRow
-                  key={p}
-                  name={p}
-                  path={p}
-                  isDir={dirSet.has(p)}
-                  onRemove={() => removePath(p)}
-                />
-              ))}
+              {paths.map((p) => {
+                const i = info.get(p);
+                return (
+                  <FileRow
+                    key={p}
+                    name={p}
+                    path={p}
+                    isDir={i?.isDir ?? false}
+                    size={i && i.exists && !i.isDir ? i.size : undefined}
+                    onRemove={() => removePath(p)}
+                  />
+                );
+              })}
             </div>
           )}
         </>
@@ -204,9 +230,11 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
             placeholder={t("send.textPlaceholder")}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) =>
-              e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && start()
-            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && text.trim() && !codeTooShort) {
+                start();
+              }
+            }}
             rows={6}
           />
           <p className="hint">{t("send.textLimit")}</p>
@@ -237,21 +265,16 @@ export default function SendView({ transfer }: { transfer: TransferModel }) {
       {codeTooShort && <p className="error-text">{t("send.codeTooShort")}</p>}
 
       {startError && <p className="error-text">{startError}</p>}
+      {busy && <p className="hint">{t("common.transferRunning")}</p>}
 
       <button
         className="btn btn-primary btn-lg"
         disabled={
-          starting || codeTooShort || (mode === "files" ? paths.length === 0 : text.trim() === "")
+          busy || codeTooShort || (mode === "files" ? paths.length === 0 : text.trim() === "")
         }
         onClick={start}
       >
-        {starting
-          ? t("send.starting")
-          : storing
-            ? t("stored.upload")
-            : mode === "files"
-              ? t("send.sendFiles")
-              : t("send.sendText")}
+        {storing ? t("stored.upload") : mode === "files" ? t("send.sendFiles") : t("send.sendText")}
       </button>
     </div>
   );
@@ -269,20 +292,25 @@ export function StatusCard({
   doneContent?: React.ReactNode;
 }) {
   const t = useT();
-  const cancellable =
-    transfer.phase === "connecting" ||
-    transfer.phase === "waiting" ||
-    transfer.phase === "transferring";
+  const cancellable = isLive(transfer.phase);
 
-  // re-evaluate the stall hint periodically; the interval callback (not
-  // render) is where Date.now() may be read
-  const [stalled, setStalled] = useState(false);
+  // Re-evaluate the stall hint periodically; the interval callback (not
+  // render) is where Date.now() may be read. The hint is tied to the
+  // progress timestamp it was raised for, so new progress (or a new
+  // transfer) clears it without another state update.
+  const [stalledAt, setStalledAt] = useState<number | null>(null);
   useEffect(() => {
     if (transfer.phase !== "transferring" || transfer.lastProgressAt === null) return;
     const at = transfer.lastProgressAt;
-    const t = setInterval(() => setStalled(Date.now() - at > 15000), 5000);
-    return () => clearInterval(t);
+    const id = setInterval(() => {
+      if (Date.now() - at > 15000) setStalledAt(at);
+    }, 5000);
+    return () => clearInterval(id);
   }, [transfer.phase, transfer.lastProgressAt]);
+  const stalled =
+    transfer.phase === "transferring" &&
+    stalledAt !== null &&
+    stalledAt === transfer.lastProgressAt;
 
   const verifying =
     transfer.phase === "transferring" &&

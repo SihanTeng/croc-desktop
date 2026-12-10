@@ -13,13 +13,10 @@ import {
   onEvent,
 } from "../api";
 import { formatExpiry } from "../components/CodeDisplay";
+import { errMsg, warn } from "../errors";
 import { useT } from "../i18n";
 
 type Phase = "idle" | "starting" | "active" | "ended";
-
-function errMsg(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 function decode(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -41,6 +38,13 @@ export default function TerminalView() {
   const [error, setError] = useState<string | null>(null);
   const [canHost, setCanHost] = useState(true);
   const boxRef = useRef<HTMLDivElement>(null);
+  // the phase as event handlers see it (they are registered once)
+  const phaseRef = useRef<Phase>("idle");
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+  // an ssh:ended that arrived while the start call was still pending
+  const endedWhileStarting = useRef<SSHEnded | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
 
@@ -59,6 +63,7 @@ export default function TerminalView() {
     if (boxRef.current) term.open(boxRef.current);
     termRef.current = term;
     fitRef.current = fit;
+    // keystrokes/resizes without a live session fail by design; stay quiet
     const input = term.onData((data) => {
       Backend.SSHInput(data).catch(() => {});
     });
@@ -81,23 +86,33 @@ export default function TerminalView() {
       onEvent<SSHState>("ssh:state", setState),
       onEvent<SSHParticipants>("ssh:participants", (p) => setAttached(p.attachments)),
       onEvent<SSHEnded>("ssh:ended", (e) => {
-        setEnded(e);
+        const ev = e ?? { detached: false };
+        // While starting, the start call's own outcome decides what to show
+        // (SSHHost rejects with the same error); keep the event for it.
+        if (phaseRef.current === "starting") {
+          endedWhileStarting.current = ev;
+          return;
+        }
+        // nothing on screen to end (e.g. a start failure already shown)
+        if (phaseRef.current === "idle") {
+          if (ev.error) setError(ev.error);
+          return;
+        }
+        setEnded(ev);
         setPhase("ended");
       }),
     ];
     // restore after a reload of the page
     Backend.GetSSHSession()
       .then((s) => {
-        if (s?.mode) {
+        if (s?.mode === "host" || s?.mode === "join") {
           setMode(s.mode);
           setHost(s.host ?? null);
           setPhase("active");
         }
       })
-      .catch(() => {});
-    Backend.SSHHostSupported()
-      .then(setCanHost)
-      .catch(() => {});
+      .catch(warn("ssh session"));
+    Backend.SSHHostSupported().then(setCanHost).catch(warn("ssh host support"));
     return () => {
       offs.forEach((off) => off());
       observer.disconnect();
@@ -120,6 +135,7 @@ export default function TerminalView() {
 
   const begin = (next: "host" | "join") => {
     termRef.current?.reset();
+    endedWhileStarting.current = null;
     setError(null);
     setEnded(null);
     setState(null);
@@ -142,16 +158,24 @@ export default function TerminalView() {
         } else {
           await Backend.SSHJoin(joinInput, cols, rows);
         }
-        if (live) {
-          setPhase("active");
-          termRef.current?.focus();
+        if (!live) return;
+        const early = endedWhileStarting.current;
+        endedWhileStarting.current = null;
+        if (early) {
+          // started, then ended before the call returned
+          setEnded(early);
+          setPhase("ended");
+          return;
         }
+        setPhase("active");
+        termRef.current?.focus();
       } catch (e) {
-        if (live) {
-          setError(errMsg(e));
-          setPhase("idle");
-          setMode(null);
-        }
+        if (!live) return;
+        const early = endedWhileStarting.current;
+        endedWhileStarting.current = null;
+        setError(errMsg(e) || early?.error || null);
+        setPhase("idle");
+        setMode(null);
       }
     });
     return () => {
@@ -162,6 +186,7 @@ export default function TerminalView() {
 
   const close = () => {
     termRef.current?.reset();
+    setError(null);
     setPhase("idle");
     setMode(null);
     setHost(null);
@@ -208,9 +233,10 @@ export default function TerminalView() {
               </button>
             </div>
           </section>
-          {error && <p className="error-text">{error}</p>}
         </>
       )}
+
+      {error && <p className="error-text">{error}</p>}
 
       {phase !== "idle" && mode === "host" && host && (
         <div className="code-display terminal-invites">
@@ -242,7 +268,7 @@ export default function TerminalView() {
           ) : (
             <button
               className="btn btn-ghost btn-sm"
-              onClick={() => Backend.SSHStop().catch(() => {})}
+              onClick={() => Backend.SSHStop().catch((e) => setError(errMsg(e)))}
             >
               {mode === "host" ? t("terminal.stop") : t("terminal.leave")}
             </button>
@@ -276,31 +302,32 @@ function describeState(t: ReturnType<typeof useT>, state: SSHState | null): stri
 
 function Invite({ label, invite }: { label: string; invite: SSHInvite }) {
   const t = useT();
-  const [copied, setCopied] = useState<string | null>(null);
+  const [copied, setCopied] = useState<{ what: string; ok: boolean } | null>(null);
   const copy = async (what: string, text: string) => {
-    await copyToClipboard(text);
-    setCopied(what);
+    setCopied({ what, ok: await copyToClipboard(text) });
     setTimeout(() => setCopied(null), 1500);
   };
+  const copyLabel = (what: string, key: string) =>
+    copied?.what === what ? t(copied.ok ? "code.copied" : "common.copyFailed") : t(key);
   return (
     <div className="terminal-invite">
       <span className="field-label">{label}</span>
       <code className="code-command break-all">{invite.command}</code>
       <div className="btn-row">
         <button className="btn btn-ghost-dark btn-sm" onClick={() => copy("code", invite.code)}>
-          {copied === "code" ? t("code.copied") : t("code.copy")}
+          {copyLabel("code", "code.copy")}
         </button>
         <button
           className="btn btn-ghost-dark btn-sm"
           onClick={() => copy("command", invite.command)}
         >
-          {copied === "command" ? t("code.copied") : t("code.copyCommand")}
+          {copyLabel("command", "code.copyCommand")}
         </button>
         <button
           className="btn btn-ghost-dark btn-sm"
           onClick={() => copy("link", invite.browserUrl)}
         >
-          {copied === "link" ? t("code.copied") : t("code.copyLink")}
+          {copyLabel("link", "code.copyLink")}
         </button>
       </div>
     </div>

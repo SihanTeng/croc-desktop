@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { App as Backend, ShareInfo, StoredResult, copyToClipboard } from "../api";
+import { warn } from "../errors";
 import { useT } from "../i18n";
 
 // shellQuote mirrors croc's quoting of the code in its printed command.
@@ -17,7 +18,7 @@ function useQr(text: string): string {
     if (text) {
       Backend.GetQrPng(text)
         .then((png) => alive && setQr({ text, png }))
-        .catch(() => {});
+        .catch(warn("QR code"));
     }
     return () => {
       alive = false;
@@ -28,15 +29,14 @@ function useQr(text: string): string {
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
   const copy = async () => {
-    await copyToClipboard(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    setCopied(await copyToClipboard(text));
+    setTimeout(() => setCopied(null), 1500);
   };
   return (
     <button className="btn btn-ghost-dark btn-sm" onClick={copy}>
-      {copied ? t("code.copied") : label}
+      {copied === null ? label : copied ? t("code.copied") : t("common.copyFailed")}
     </button>
   );
 }

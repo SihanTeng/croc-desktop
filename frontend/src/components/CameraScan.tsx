@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { App as Backend } from "../api";
+import { errMsg } from "../errors";
 import { useT } from "../i18n";
+import { useEscape } from "./useEscape";
 
-function errMsg(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  return String(e);
+/** translation key for a getUserMedia failure */
+export function cameraErrorKey(e: unknown): string {
+  const name = e && typeof e === "object" && "name" in e ? String(e.name) : "";
+  switch (name) {
+    case "NotAllowedError":
+    case "SecurityError":
+      return "receive.cameraDenied";
+    case "NotFoundError":
+    case "OverconstrainedError":
+      return "receive.cameraNotFound";
+    case "NotReadableError":
+    case "AbortError":
+      return "receive.cameraBusy";
+    default:
+      return "receive.cameraError";
+  }
 }
 
 /**
@@ -23,6 +38,7 @@ export default function CameraScan({
   const streamRef = useRef<MediaStream | null>(null);
   const busyRef = useRef(false);
   const stoppedRef = useRef(false);
+  // translation key of a camera failure
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const t = useT();
@@ -46,7 +62,7 @@ export default function CameraScan({
 
     (async () => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setError(t("receive.cameraUnsupported"));
+        setError("receive.cameraUnsupported");
         return;
       }
       try {
@@ -68,9 +84,10 @@ export default function CameraScan({
           video.srcObject = stream;
           await video.play();
         }
-        setHint(t("receive.cameraHint"));
+        setHint("receive.cameraHint");
       } catch (e) {
-        if (!cancelled) setError(errMsg(e) || t("receive.cameraDenied"));
+        console.warn("camera:", errMsg(e));
+        if (!cancelled) setError(cameraErrorKey(e));
       }
     })();
 
@@ -78,7 +95,7 @@ export default function CameraScan({
       cancelled = true;
       stop();
     };
-  }, [stop, t]);
+  }, [stop]);
 
   // Poll frames while the stream is live.
   useEffect(() => {
@@ -116,14 +133,18 @@ export default function CameraScan({
     return () => window.clearInterval(id);
   }, [error, onCode, stop]);
 
-  // Esc closes the scanner
+  // Esc closes the scanner (and only the scanner)
+  useEscape(close);
+
+  // focus the dialog's only control; give focus back on close
+  const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+    const previous = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
+    return () => {
+      if (previous && previous.isConnected) previous.focus();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  }, []);
 
   return (
     <div
@@ -136,13 +157,13 @@ export default function CameraScan({
         <video ref={videoRef} className="camera-video" playsInline muted autoPlay />
         <div className="camera-frame" aria-hidden="true" />
         {error ? (
-          <p className="camera-banner camera-banner-err">{error}</p>
+          <p className="camera-banner camera-banner-err">{t(error)}</p>
         ) : (
-          hint && <p className="camera-banner">{hint}</p>
+          hint && <p className="camera-banner">{t(hint)}</p>
         )}
       </div>
       <div className="camera-actions">
-        <button type="button" className="btn btn-ghost" onClick={close}>
+        <button type="button" className="btn btn-ghost" onClick={close} ref={cancelRef}>
           {t("common.cancel")}
         </button>
       </div>

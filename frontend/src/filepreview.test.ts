@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeDataUrlText, maxTextPreview, previewKind } from "./filepreview";
+import { decodeDataUrlText, previewFor, previewKind, previewLimits } from "./filepreview";
 
 describe("previewKind", () => {
   it("maps media extensions to their kind", () => {
@@ -43,8 +43,22 @@ describe("decodeDataUrlText", () => {
   });
 });
 
-describe("maxTextPreview", () => {
-  it("is a quarter megabyte", () => {
-    expect(maxTextPreview).toBe(256 * 1024);
+describe("previewFor", () => {
+  it("keeps the text limit at a quarter megabyte", () => {
+    expect(previewLimits.text).toBe(256 * 1024);
+  });
+
+  it("allows files up to their kind's limit", () => {
+    expect(previewFor("a.txt", previewLimits.text)).toBe("text");
+    expect(previewFor("a.png", 1024)).toBe("image");
+    expect(previewFor("a.mp4", previewLimits.video)).toBe("video");
+  });
+
+  it("refuses files over the limit, of unknown size, or without a preview", () => {
+    expect(previewFor("a.txt", previewLimits.text + 1)).toBeNull();
+    expect(previewFor("a.png", previewLimits.image + 1)).toBeNull();
+    expect(previewFor("a.mp3", previewLimits.audio + 1)).toBeNull();
+    expect(previewFor("a.png", undefined)).toBeNull();
+    expect(previewFor("a.exe", 10)).toBeNull();
   });
 });

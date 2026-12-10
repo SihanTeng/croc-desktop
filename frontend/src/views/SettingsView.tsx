@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { App as Backend, AppInfo, PakeMode, Settings, TransportMode } from "../api";
-import { applyTheme } from "../theme";
-import { availableLanguages, setLanguage, useT } from "../i18n";
+import { App as Backend, AppInfo, PakeMode, Settings, ThemeSetting, TransportMode } from "../api";
+import { errMsg } from "../errors";
+import { rebaseDraft, saveSettings, useSettings } from "../settingsStore";
+import { availableLanguages, useT } from "../i18n";
 
 const CURVES = ["p256", "p384", "p521", "siec", "ed25519"];
 const HASHES = ["xxhash", "imohash", "md5", "highway"];
@@ -19,29 +20,51 @@ const languageNames: Record<string, string> = {
   ja: "日本語",
 };
 
+interface Form {
+  /** the saved settings the draft was started from */
+  base: Settings;
+  draft: Settings;
+}
+
 export default function SettingsView() {
   const t = useT();
-  const [s, setS] = useState<Settings | null>(null);
+  const saved = useSettings();
+  const [form, setForm] = useState<Form | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Follow settings saved elsewhere (saved codes from Receive, another
+  // window): untouched fields take the new values, fields being edited keep
+  // the user's input. Adjusting state during render is React's pattern for
+  // state derived from a changing input.
+  if (saved && (!form || form.base !== saved)) {
+    setForm({ base: saved, draft: form ? rebaseDraft(form.draft, form.base, saved) : saved });
+  }
+
   useEffect(() => {
-    Backend.GetSettings().then(setS);
     Backend.GetAppInfo()
       .then(setInfo)
-      .catch(() => setInfo(null));
+      .catch((e) => {
+        console.warn("app info:", errMsg(e));
+        setInfo(null);
+      });
   }, []);
 
-  if (!s) return <div className="view" />;
+  if (!form) return <div className="view" />;
+  const s = form.draft;
 
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-    const next = { ...s, [key]: value };
-    // croc refuses --overwrite with --rename
-    if (key === "overwrite" && value) next.rename = false;
-    if (key === "rename" && value) next.overwrite = false;
-    setS(next);
-    setSaved(false);
+    setForm((f) => {
+      if (!f) return f;
+      const next = { ...f.draft, [key]: value };
+      // croc refuses --overwrite with --rename
+      if (key === "overwrite" && value) next.rename = false;
+      if (key === "rename" && value) next.overwrite = false;
+      return { ...f, draft: next };
+    });
+    setSavedFlash(false);
   };
   const num = (v: string) => (v.trim() === "" ? 0 : Number(v));
   const check = (key: keyof Settings, label: string) => (
@@ -56,20 +79,27 @@ export default function SettingsView() {
   );
 
   const browseDir = async () => {
-    const dir = await Backend.PickDirectory();
-    if (dir) update("downloadDir", dir);
+    try {
+      const dir = await Backend.PickDirectory();
+      if (dir) update("downloadDir", dir);
+    } catch (e) {
+      setError(errMsg(e));
+    }
   };
 
   const save = async () => {
     setError(null);
+    setSaving(true);
     try {
-      await Backend.SaveSettings(s);
-      applyTheme(s.theme);
-      setLanguage(s.language);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 1500);
+      const next = await saveSettings(s);
+      // theme and language follow the store (see App)
+      setForm({ base: next, draft: next });
+      setSavedFlash(true);
+      setTimeout(() => setSavedFlash(false), 1500);
     } catch (e) {
-      setError(String(e));
+      setError(errMsg(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -220,7 +250,7 @@ export default function SettingsView() {
           <select
             className="input"
             value={s.theme}
-            onChange={(e) => update("theme", e.target.value as Settings["theme"])}
+            onChange={(e) => update("theme", e.target.value as ThemeSetting)}
           >
             <option value="system">{t("settings.themeSystem")}</option>
             <option value="light">{t("settings.themeLight")}</option>
@@ -420,8 +450,8 @@ export default function SettingsView() {
 
       {error && <p className="error-text">{error}</p>}
 
-      <button className="btn btn-primary btn-lg" onClick={save}>
-        {saved ? t("settings.saved") : t("settings.save")}
+      <button className="btn btn-primary btn-lg" onClick={save} disabled={saving}>
+        {savedFlash ? t("settings.saved") : t("settings.save")}
       </button>
     </div>
   );

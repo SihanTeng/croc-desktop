@@ -2,6 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Production policy. Wails calls go to same-origin /wails/runtime (fetch);
+      server mode adds same-origin /wails/custom.js and a same-origin
+      WebSocket. Previews and QR codes are data: URLs; xterm.js injects
+      <style> elements, hence 'unsafe-inline' for styles only. frame-ancestors
+      is omitted: browsers ignore it in a meta policy. `vite` (dev server)
+      swaps this for a relaxed policy, see vite.config.ts.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

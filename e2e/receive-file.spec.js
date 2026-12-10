@@ -19,6 +19,8 @@ test("receive a file by pasting a CLI hint; inline image preview", async ({ page
   // extraction worked iff the transfer actually starts (peer code matched)
   await page.click("button:has-text('Accept')", { timeout: 30_000 });
 
+  // previews load on demand: expand the received file's row
+  await page.click(".recv-files .file-row-toggle", { timeout: 90_000 });
   const img = page.locator("img.recv-media");
   await expect(img).toBeVisible({ timeout: 90_000 });
   await page.waitForFunction(() => {
