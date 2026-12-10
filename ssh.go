@@ -229,7 +229,8 @@ func (a *App) SSHHost(cols, rows int) (*sshHostInfo, error) {
 		Logf: func(format string, args ...any) { a.logDebug("ssh", format, args...) },
 	})
 	if err != nil {
-		a.ssh.end(s, nil)
+		// the ended event carries the reason too, whichever reaches the UI first
+		a.ssh.end(s, err)
 		return nil, errors.New(friendlySSHError(err))
 	}
 	s.host = host

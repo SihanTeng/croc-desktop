@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,17 @@ type App struct {
 
 	settingsMu sync.Mutex
 	settings   Settings
+	// settingsNotice reports a problem found while loading settings; it is
+	// logged once the logger is wired up
+	settingsNotice string
+
+	emitMu sync.Mutex
+	emit   func(event string, data interface{})
 }
+
+// eventSettings carries the saved Settings after every change, so views that
+// hold a copy stay in step.
+const eventSettings = "settings:changed"
 
 func NewApp() *App {
 	tm := newTransferManager()
@@ -40,13 +51,15 @@ func NewApp() *App {
 	tm.history = hm
 	tm.logger = lm
 	rm.logger = lm
+	settings, notice := loadSettingsReport()
 	return &App{
-		tm:       tm,
-		rm:       rm,
-		hm:       hm,
-		lm:       lm,
-		ssh:      newSSHManager(),
-		settings: loadSettings(),
+		tm:             tm,
+		rm:             rm,
+		hm:             hm,
+		lm:             lm,
+		ssh:            newSSHManager(),
+		settings:       settings,
+		settingsNotice: notice,
 	}
 }
 
@@ -58,7 +71,13 @@ func (a *App) ServiceStartup(_ context.Context, _ application.ServiceOptions) er
 			app.Event.Emit(event, data)
 		}
 	})
-	a.logInfo("app", "croc-desktop started")
+	a.logInfo("app", "croc-desktop %s started", AppVersion)
+	if a.settingsNotice != "" {
+		a.logError("settings", "%s", a.settingsNotice)
+	}
+	if a.hm.loadErr != nil {
+		a.logError("history", "history file was unreadable (%v); it was moved aside with a .corrupt suffix", a.hm.loadErr)
+	}
 	return nil
 }
 
@@ -72,6 +91,9 @@ func (a *App) ServiceShutdown() error {
 
 // wireEmit publishes frontend events; tests inject a capture sink instead.
 func (a *App) wireEmit(emit func(event string, data interface{})) {
+	a.emitMu.Lock()
+	a.emit = emit
+	a.emitMu.Unlock()
 	a.tm.setEmit(emit)
 	a.lm.setEmit(emit)
 	a.rm.setEmit(emit)
@@ -113,6 +135,32 @@ func (a *App) PathsIsDir(paths []string) []string {
 		}
 	}
 	return dirs
+}
+
+// PathInfo describes a local path for the UI.
+type PathInfo struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+	IsDir  bool   `json:"isDir"`
+	Size   int64  `json:"size"`
+}
+
+// StatPaths reports existence, kind and size of each path, in order, so the
+// UI can show folder icons and skip previews that are too large.
+func (a *App) StatPaths(paths []string) []PathInfo {
+	out := make([]PathInfo, 0, len(paths))
+	for _, p := range paths {
+		info := PathInfo{Path: p}
+		if st, err := os.Stat(p); err == nil {
+			info.Exists = true
+			info.IsDir = st.IsDir()
+			if !info.IsDir {
+				info.Size = st.Size()
+			}
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 func (a *App) GetDefaultDownloadDir() (string, error) {
@@ -263,9 +311,9 @@ func (a *App) startSend(paths []string, sendText, code string, cleanup func()) (
 	command, webURL := cr.ReceiveInstructions()
 	a.tm.setShare(shareInfo{Code: opts.SharedSecret, Command: command, WebURL: webURL})
 	if opts.SendingText {
-		a.logInfo("transfer", "sending text, code %s via %s", opts.SharedSecret, describeRoute(opts))
+		a.logInfo("transfer", "sending text, code %s via %s", redactCode(opts.SharedSecret), describeRoute(opts))
 	} else {
-		a.logInfo("transfer", "sending %d item(s), code %s via %s", len(paths), opts.SharedSecret, describeRoute(opts))
+		a.logInfo("transfer", "sending %d item(s), code %s via %s", len(paths), redactCode(opts.SharedSecret), describeRoute(opts))
 	}
 	go func() {
 		err := cr.Send(filesInfo, emptyFolders, totalFolders)
@@ -324,9 +372,13 @@ func (a *App) StartReceive(code string, outDir string) error {
 	ctx = withProxySettings(ctx, settings)
 	opts.SharedSecret = code
 	opts.VerifySAS = a.tm.verifySAS
+	if err := checkReceiveLinkProxy(code, settings, opts); err != nil {
+		a.tm.reset()
+		return err
+	}
 	// croc resolves every receive path against OutDir. Never chdir: the
 	// AppImage's WebKit finds its helper programs relative to the working
-	// directory (packaging/linux/build-appimage.sh).
+	// directory (build/linux/appimage/build-appimage.sh).
 	opts.OutDir = absDir
 
 	fail := func(err error) error {
@@ -345,11 +397,55 @@ func (a *App) StartReceive(code string, outDir string) error {
 	cr.SetHooks(a.tm.hooks())
 	a.tm.setClient(cr)
 	a.tm.setReceiveDir(absDir)
-	a.logInfo("transfer", "receiving with code %s into %s via %s", opts.SharedSecret, absDir, describeRoute(opts))
+	a.logInfo("transfer", "receiving with code %s into %s via %s", redactCode(opts.SharedSecret), absDir, describeRoute(opts))
+	leftovers := textArtifacts(absDir)
 	go func() {
-		a.tm.finish(cr.Receive())
+		err := cr.Receive()
+		// croc reserves an empty croc-stdin-* file in the receive folder for
+		// a text message before asking; it stays behind when the message is
+		// declined or the transfer stops before any text arrives
+		if cr.Options.SendingText || len(cr.FilesToTransfer) == 0 {
+			removeEmptyTextArtifacts(absDir, leftovers)
+		}
+		a.tm.setReceivedFiles(cr.FilesToTransfer)
+		a.tm.finish(err)
 	}()
 	return nil
+}
+
+// checkReceiveLinkProxy refuses a receive link whose relay settings croc
+// would fetch from the link's own website: that request does not go through
+// the configured proxy and would reveal the user's address to that site.
+func checkReceiveLinkProxy(code string, s Settings, opts croc.Options) error {
+	if !usesProxy(s) || opts.OnlyLocal || opts.IP != "" || !crocli.UsesPublicRelay(opts) {
+		return nil
+	}
+	if linkCode, err := crocli.ReceiveLinkCode(code); err != nil || linkCode == "" {
+		return nil
+	}
+	u, err := url.Parse(code)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	defaultPort := u.Port() == "" || (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80")
+	if (host == "getcroc.com" || host == "www.getcroc.com") && defaultPort {
+		return nil
+	}
+	return fmt.Errorf("receive links from %s can't be used through a proxy; enter just the code, or set that site's relay in Settings", u.Host)
+}
+
+// redactCode keeps a code phrase out of the logs: the log file outlives the
+// transfer and is often attached to bug reports. The first word is kept so
+// entries can still be told apart.
+func redactCode(code string) string {
+	if code == "" {
+		return ""
+	}
+	if i := strings.IndexByte(code, '-'); i > 0 && i <= 8 {
+		return code[:i] + "-…"
+	}
+	return "…"
 }
 
 // prepareReceiveDir resolves and creates the receive folder.
@@ -478,19 +574,64 @@ func (a *App) GetSettings() Settings {
 	return a.settings
 }
 
+// SaveSettings validates and stores the Settings view's options. Saved codes
+// are owned by the Receive view (SetSavedCodes) and are kept as they are, so
+// a stale copy in one view can never undo the other's changes.
 func (a *App) SaveSettings(s Settings) error {
 	if err := validateSettings(s); err != nil {
 		return err
 	}
+	a.settingsMu.Lock()
 	s.Version = settingsVersion
+	s.SavedCodes = a.settings.SavedCodes
 	if err := saveSettings(s); err != nil {
+		a.settingsMu.Unlock()
 		return err
 	}
-	a.settingsMu.Lock()
 	a.settings = s
 	a.settingsMu.Unlock()
 	a.logDebug("settings", "settings saved")
+	a.emitEvent(eventSettings, s)
 	return nil
+}
+
+// SetSavedCodes replaces only the remembered receive codes and returns the
+// updated settings.
+func (a *App) SetSavedCodes(codes []SavedCode) (Settings, error) {
+	clean := make([]SavedCode, 0, len(codes))
+	seen := map[string]bool{}
+	for _, c := range codes {
+		c.Code = strings.TrimSpace(c.Code)
+		c.Name = strings.TrimSpace(c.Name)
+		if c.Code == "" || seen[c.Code] {
+			continue
+		}
+		if c.Name == "" {
+			c.Name = c.Code
+		}
+		seen[c.Code] = true
+		clean = append(clean, c)
+	}
+	a.settingsMu.Lock()
+	s := a.settings
+	s.SavedCodes = clean
+	if err := saveSettings(s); err != nil {
+		a.settingsMu.Unlock()
+		return Settings{}, err
+	}
+	a.settings = s
+	a.settingsMu.Unlock()
+	a.emitEvent(eventSettings, s)
+	return s, nil
+}
+
+func (a *App) emitEvent(event string, data interface{}) {
+	a.emitMu.Lock()
+	emit := a.emit
+	a.emitMu.Unlock()
+	if emit != nil {
+		emit(event, data)
+	}
 }
 
 // --- relay ---

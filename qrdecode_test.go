@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -59,4 +61,25 @@ func TestDecodeQrTextNoQr(t *testing.T) {
 	if !strings.Contains(err.Error(), "no QR code") {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+func TestDecodeQrRejectsHugeDimensions(t *testing.T) {
+	// a valid PNG header declaring 100000x100000 pixels, with no pixel data
+	var buf bytes.Buffer
+	buf.Write([]byte("\x89PNG\r\n\x1a\n"))
+	ihdr := []byte{0, 0x01, 0x86, 0xa0, 0, 0x01, 0x86, 0xa0, 8, 0, 0, 0, 0}
+	writePNGChunk(&buf, "IHDR", ihdr)
+	if _, err := decodeQrText(&buf); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("want a size error, got %v", err)
+	}
+}
+
+func writePNGChunk(w *bytes.Buffer, typ string, data []byte) {
+	_ = binary.Write(w, binary.BigEndian, uint32(len(data)))
+	crc := crc32.NewIEEE()
+	crc.Write([]byte(typ))
+	crc.Write(data)
+	w.WriteString(typ)
+	w.Write(data)
+	_ = binary.Write(w, binary.BigEndian, crc.Sum32())
 }

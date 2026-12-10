@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -105,6 +106,14 @@ type transferManager struct {
 	receivedText *string
 	lastAccept   *acceptPayload
 	receiveDir   string
+	// finalFiles is croc's file list after the receive, with the names
+	// --rename chose; nil when the receive never got that far
+	finalFiles []croc.FileInfo
+	// declinedPaths are files (FolderRemote/Name) the user chose not to
+	// overwrite, so nothing was written for them
+	declinedPaths map[string]bool
+
+	progress *progressThrottle
 
 	// history records every transfer outcome; send-side metadata below is
 	// captured at start since the accept payload only exists on the receiver
@@ -117,7 +126,9 @@ type transferManager struct {
 }
 
 func newTransferManager() *transferManager {
-	return &transferManager{}
+	t := &transferManager{}
+	t.progress = newProgressThrottle(func(p croc.ProgressEvent) { t.emitEvent(eventProgress, p) })
+	return t
 }
 
 // setEmit wires the manager to a frontend event publisher.
@@ -144,6 +155,9 @@ func (t *transferManager) tryStart(isSender bool) (context.Context, error) {
 	t.isSender = isSender
 	t.lastAccept = nil
 	t.receivedText = nil
+	t.receiveDir = ""
+	t.finalFiles = nil
+	t.declinedPaths = map[string]bool{}
 	t.client = nil
 	t.sendFiles = nil
 	t.sendTotalFiles = 0
@@ -155,6 +169,7 @@ func (t *transferManager) tryStart(isSender bool) (context.Context, error) {
 	t.sasChan = make(chan bool, 1)
 	t.confirmChan = make(chan bool, 1)
 	t.share = nil
+	t.progress.reset()
 	if t.logger != nil {
 		dir := "receive"
 		if isSender {
@@ -171,6 +186,8 @@ func (t *transferManager) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.running = false
+	t.client = nil
+	t.share = nil
 	if t.cancel != nil {
 		t.cancel()
 		t.cancel = nil
@@ -180,10 +197,14 @@ func (t *transferManager) reset() {
 // finish reports the end of a transfer to the frontend and records it in the
 // transfer history.
 func (t *transferManager) finish(err error) {
+	// nothing from this transfer may reach the UI after its final event
+	t.progress.close()
 	t.mu.Lock()
 	accept := t.lastAccept
 	text := t.receivedText
 	dir := t.receiveDir
+	finalFiles := t.finalFiles
+	declinedPaths := t.declinedPaths
 	cancelRequested := t.cancelRequested
 	declined := t.declined
 	isSender := t.isSender
@@ -198,8 +219,16 @@ func (t *transferManager) finish(err error) {
 	t.sendTotalFiles = 0
 	t.sendTotalSize = 0
 	t.sendText = ""
+	t.finalFiles = nil
 	t.running = false
 	t.cancelRequested = false
+	t.client = nil
+	t.share = nil
+	// release the context of a transfer that ended on its own
+	if t.cancel != nil {
+		t.cancel()
+		t.cancel = nil
+	}
 	t.mu.Unlock()
 
 	status := "completed"
@@ -226,13 +255,7 @@ func (t *transferManager) finish(err error) {
 		// include the received files so the UI can display them; text transfers
 		// show the message inline instead
 		if !payload.IsText && accept != nil {
-			for _, f := range accept.Files {
-				payload.Files = append(payload.Files, receivedFile{
-					Name: filepath.Join(f.Folder, f.Name),
-					Path: filepath.Join(dir, f.Folder, f.Name),
-					Size: f.Size,
-				})
-			}
+			payload.Files = receivedFiles(dir, accept, finalFiles, declinedPaths)
 		}
 	}
 
@@ -319,6 +342,17 @@ func buildHistoryItem(isSender bool, status, errMsg string, accept *acceptPayloa
 		item.Text = truncateText(payload.Text, maxHistoryText)
 		return item
 	}
+	if status == "completed" && accept != nil && !accept.IsText {
+		// what actually landed on disk, under the names it landed with
+		item.TotalFiles = len(payload.Files)
+		for i, f := range payload.Files {
+			item.TotalSize += f.Size
+			if i < maxHistoryFiles {
+				item.Files = append(item.Files, historyFile(f))
+			}
+		}
+		return item
+	}
 	if accept != nil {
 		item.IsText = accept.IsText
 		item.TotalFiles = len(accept.Files)
@@ -358,6 +392,83 @@ func (t *transferManager) setClient(cr *croc.Client) {
 	t.mu.Lock()
 	t.client = cr
 	t.mu.Unlock()
+}
+
+// setReceivedFiles records croc's final file list once a receive returns.
+func (t *transferManager) setReceivedFiles(files []croc.FileInfo) {
+	t.mu.Lock()
+	t.finalFiles = files
+	t.mu.Unlock()
+}
+
+// receivedFiles lists what a completed receive wrote: croc's final names
+// (--rename picks new ones after the accept prompt), without files the user
+// declined to overwrite or croc skipped, and folder archives as the folders
+// they were extracted to.
+func receivedFiles(dir string, accept *acceptPayload, final []croc.FileInfo, declined map[string]bool) []receivedFile {
+	type entry struct {
+		folder, name string
+		size         int64
+		archive      bool
+	}
+	var entries []entry
+	if final != nil {
+		for _, f := range final {
+			if f.IsIgnored {
+				continue
+			}
+			entries = append(entries, entry{f.FolderRemote, f.Name, f.Size, f.TempFile})
+		}
+	} else {
+		for _, f := range accept.Files {
+			entries = append(entries, entry{folder: f.Folder, name: f.Name, size: f.Size})
+		}
+	}
+	var out []receivedFile
+	for _, e := range entries {
+		rel := filepath.Join(filepath.FromSlash(e.folder), e.name)
+		if declined[strings.TrimPrefix(filepath.ToSlash(rel), "./")] {
+			continue
+		}
+		if e.archive && strings.HasSuffix(e.name, ".zip") {
+			// croc extracts folder archives and removes the .zip
+			folderRel := strings.TrimSuffix(rel, ".zip")
+			if st, err := os.Stat(filepath.Join(dir, folderRel)); err == nil && st.IsDir() {
+				out = append(out, receivedFile{Name: folderRel, Path: filepath.Join(dir, folderRel)})
+				continue
+			}
+		}
+		abs := filepath.Join(dir, rel)
+		if _, err := os.Lstat(abs); err != nil {
+			continue // skipped by croc (e.g. an unsafe symlink)
+		}
+		out = append(out, receivedFile{Name: rel, Path: abs, Size: e.size})
+	}
+	return out
+}
+
+// textArtifacts lists the croc-stdin-* files already in dir.
+func textArtifacts(dir string) map[string]bool {
+	existing := map[string]bool{}
+	matches, _ := filepath.Glob(filepath.Join(dir, "croc-stdin-*"))
+	for _, m := range matches {
+		existing[m] = true
+	}
+	return existing
+}
+
+// removeEmptyTextArtifacts deletes empty croc-stdin-* files that appeared in
+// dir since textArtifacts took its snapshot.
+func removeEmptyTextArtifacts(dir string, before map[string]bool) {
+	matches, _ := filepath.Glob(filepath.Join(dir, "croc-stdin-*"))
+	for _, m := range matches {
+		if before[m] {
+			continue
+		}
+		if st, err := os.Lstat(m); err == nil && st.Mode().IsRegular() && st.Size() == 0 {
+			_ = os.Remove(m)
+		}
+	}
 }
 
 // setSendInfo captures send-side metadata for the history entry; the accept
@@ -498,9 +609,9 @@ func (t *transferManager) hooks() *croc.Hooks {
 			t.receivedText = &text
 			t.mu.Unlock()
 		},
-		OnProgress: func(p croc.ProgressEvent) {
-			t.emitEvent(eventProgress, p)
-		},
+		// croc reports every chunk from every worker; the UI needs a few
+		// updates a second
+		OnProgress: t.progress.offer,
 		OnStateChange: func(state string) {
 			if t.logger != nil {
 				t.logger.log(levelDebug, "transfer", "state → %s", state)
@@ -553,12 +664,19 @@ func (t *transferManager) hooks() *croc.Hooks {
 				Path:      path,
 				ResumePct: resumePct,
 			})
+			ok := false
 			select {
-			case ok := <-ch:
-				return ok
+			case ok = <-ch:
 			case <-ctx.Done():
-				return false
 			}
+			if !ok {
+				t.mu.Lock()
+				if t.declinedPaths != nil {
+					t.declinedPaths[strings.TrimPrefix(path, "./")] = true
+				}
+				t.mu.Unlock()
+			}
+			return ok
 		},
 		// only asked with the Ask setting (--ask): approve the recipient machine
 		OnConfirmSendToPeer: func(machineID string) bool {

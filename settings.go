@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -124,24 +125,41 @@ func settingsFile() (string, error) {
 }
 
 func loadSettings() Settings {
+	s, _ := loadSettingsReport()
+	return s
+}
+
+// loadSettingsReport loads the settings file and describes anything the user
+// should know about it, such as a corrupt file that was set aside.
+func loadSettingsReport() (Settings, string) {
 	s := defaultSettings()
 	f, err := settingsFile()
 	if err != nil {
-		return s
+		return s, ""
 	}
+	source := f
 	b, err := os.ReadFile(f)
 	fromLegacy := false
 	if err != nil {
 		// fall back to the pre-rename settings file (croc-gui → croc-desktop)
-		legacy := filepath.Join(filepath.Dir(f), "croc-gui.json")
-		if b, err = os.ReadFile(legacy); err != nil {
-			return s
+		source = filepath.Join(filepath.Dir(f), "croc-gui.json")
+		if b, err = os.ReadFile(source); err != nil {
+			return s, ""
 		}
 		fromLegacy = true
 	}
 	// keep defaults for anything missing from the file
 	s.Version = 0 // files without a version predate schema 2
-	_ = json.Unmarshal(b, &s)
+	if err = json.Unmarshal(b, &s); err != nil {
+		// Never replace an unreadable file with defaults: move it aside so
+		// the relay password, proxies and saved codes can be recovered.
+		s = defaultSettings()
+		backup, mvErr := quarantineCorrupt(source)
+		if mvErr != nil {
+			return s, fmt.Sprintf("settings file %s is unreadable (%v); using defaults until it is fixed", source, err)
+		}
+		return s, fmt.Sprintf("settings file was unreadable (%v); it was moved to %s and defaults are in use", err, backup)
+	}
 	migrated := s.Version < settingsVersion
 	s = migrateSettings(s)
 	// one-shot migrate: persist under the current name so upgrades keep
@@ -149,9 +167,11 @@ func loadSettings() Settings {
 	if fromLegacy || migrated {
 		_ = saveSettings(s)
 	}
-	return s
+	return s, ""
 }
 
+// saveSettings writes the settings file atomically and private to the user:
+// it holds the relay password, proxy credentials and saved codes.
 func saveSettings(s Settings) error {
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
@@ -167,7 +187,7 @@ func saveSettings(s Settings) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(f, b, 0o644)
+	return writeFileAtomic(f, b, 0o600)
 }
 
 // withProxySettings freezes routing for this transfer, including lingering
@@ -208,10 +228,19 @@ func validateSettings(s Settings) error {
 	if _, err = croc.ParseTransportMode(s.Transport); err != nil {
 		return err
 	}
+	if !s.OnlyLocal && strings.TrimSpace(s.RelayAddress) == "" && strings.TrimSpace(s.RelayAddress6) == "" {
+		return fmt.Errorf("set a relay address (IPv4 or IPv6), or turn on Local network only")
+	}
 	if s.Overwrite && s.Rename {
 		return fmt.Errorf("choose either overwrite or rename for existing files")
 	}
-	if s.Transport == string(croc.TransportDERP) && (s.Socks5 != "" || s.HttpProxy != "") {
+	if _, err = proxyURL(s.Socks5, "socks5"); err != nil {
+		return fmt.Errorf("invalid SOCKS5 proxy: %w", err)
+	}
+	if _, err = proxyURL(s.HttpProxy, "http"); err != nil {
+		return fmt.Errorf("invalid HTTP proxy: %w", err)
+	}
+	if s.Transport == string(croc.TransportDERP) && usesProxy(s) {
 		return fmt.Errorf("the derp transport cannot use a proxy — choose auto or relay")
 	}
 	if s.Transport == string(croc.TransportDERP) && s.OnlyLocal {
@@ -224,7 +253,7 @@ func validateSettings(s Settings) error {
 		return fmt.Errorf("invalid relay ports")
 	}
 	if s.StoreDownloads < 0 {
-		return fmt.Errorf("stored-transfer downloads must be positive")
+		return fmt.Errorf("stored-transfer downloads cannot be negative")
 	}
 	if s.StoreExpiration != "" {
 		if _, err = storeapi.ParseExpiration(s.StoreExpiration, false); err != nil {
@@ -232,6 +261,31 @@ func validateSettings(s Settings) error {
 		}
 	}
 	return nil
+}
+
+// proxyURL parses a proxy setting the way croc does: a bare host:port gets
+// the default scheme. An empty setting returns nil.
+func proxyURL(raw, defaultScheme string) (*url.URL, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	if !strings.Contains(raw, "://") {
+		raw = defaultScheme + "://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if u.Hostname() == "" {
+		return nil, fmt.Errorf("%q has no host", raw)
+	}
+	switch u.Scheme {
+	case "socks5", "socks5h", "http", "https":
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
+	}
+	return u, nil
 }
 
 func validCurve(curve string) bool {
@@ -328,10 +382,11 @@ func buildCrocOptions(s Settings, isSender bool) croc.Options {
 		opts.WebOrigin = defaultWebURL
 	}
 	// same relay selection logic as the CLI: a custom relay disables the
-	// counterpart address of the other IP family
-	if opts.RelayAddress != models.DEFAULT_RELAY {
+	// counterpart address of the other IP family. An emptied field is not a
+	// custom relay: clearing the IPv4 relay must not also drop the IPv6 one.
+	if opts.RelayAddress != models.DEFAULT_RELAY && opts.RelayAddress != "" {
 		opts.RelayAddress6 = ""
-	} else if opts.RelayAddress6 != models.DEFAULT_RELAY6 {
+	} else if opts.RelayAddress6 != models.DEFAULT_RELAY6 && opts.RelayAddress6 != "" {
 		opts.RelayAddress = ""
 	}
 	return opts

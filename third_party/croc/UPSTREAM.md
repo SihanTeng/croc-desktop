@@ -31,6 +31,41 @@ The patch adds:
   fake-IP proxy (Clash, Surge) that completes every connect.
 - A warm-up launch in upstream's `TestExecutableVersion`, whose 5s limit
   otherwise includes a new executable's first-launch cost under a full run.
+- `src/cli/desktop.go`, an embedder API over private CLI flow: code and relay
+  preparation (`PrepareSend`, `PrepareReceive`, `SendFinished`), receive links
+  (`ReceiveLinkCode`), exclusions (`NormalizeExclusions`, `ApplyExclusions`),
+  stored-transfer receipts and revocation, and `croc ssh` join strings. It
+  mirrors `cli.go` step by step, so it is the part most likely to drift: re-read
+  the CLI's send/receive/ssh paths on every update and keep
+  `cli_parity_test.go` and the official-CLI interop tests green.
+- `Client.ReceiveInstructions`, the receive command and web link `croc send`
+  prints, for the desktop's share panel.
+- `sshshare`: a `Resizes` channel for the embedded terminal's window size, and
+  closing the host cleanly when its PTY closes.
+
+## Known issues in the pinned engine
+
+These are reported here rather than patched; the desktop works around them
+where it can.
+
+- `hookPrompt` ignores `Question.Required` and the prompt context. The desktop
+  always installs every prompt hook, so offers are never auto-answered, but a
+  hook-less embedder with `NoPrompt` would read stdin. Desktop: hooks are set
+  before every transfer (covered by `TestDeclineTransfer`).
+- Progress callbacks fire per chunk from every worker, unthrottled, and
+  `emitBundleProgress` calls the hook while holding the bundle lock. Desktop:
+  `progress.go` throttles to 10 updates a second without blocking.
+- `progressMetadata` labels the one-byte progress of empty files and folders
+  with the current file's name and size.
+- `AcceptRequest.Files` includes files croc will skip (absolute symlink
+  targets); their skip reason is unexported, so the accept prompt lists them.
+- A declined or interrupted text message leaves its empty reserved
+  `croc-stdin-*` file in the receive folder. Desktop: removed after the receive.
+- Receive links from sites other than getcroc.com fetch `/config.js` with a
+  plain HTTP client that ignores the configured proxy. Desktop: such links are
+  refused while a proxy is set.
+- `tcp.relayHandshakeTimeout` is a mutable package variable that tests change;
+  parallel tests could race on it.
 
 Receive-path, archive, hash, handshake and overwrite validation are retained.
 Callbacks run after validation and do not bypass the overwrite eligibility gate.

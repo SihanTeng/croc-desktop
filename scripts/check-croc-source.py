@@ -46,8 +46,15 @@ for name in sorted(original.keys() | patched.keys()):
     if before == after:
         continue
     changed.append(name)
+    try:
+        before_text, after_text = before.decode(), after.decode()
+    except UnicodeDecodeError:
+        # a unified diff cannot express binary changes; record them so the
+        # patch check still fails instead of crashing
+        diff.append(f"Binary files a/{name} and b/{name} differ\n")
+        continue
     diff.extend(difflib.unified_diff(
-        before.decode().splitlines(keepends=True), after.decode().splitlines(keepends=True),
+        before_text.splitlines(keepends=True), after_text.splitlines(keepends=True),
         fromfile="a/" + name if name in original else "/dev/null",
         tofile="b/" + name if name in patched else "/dev/null",
     ))

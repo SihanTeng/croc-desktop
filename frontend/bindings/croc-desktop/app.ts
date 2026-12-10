@@ -265,8 +265,23 @@ export function SSHStop(): $CancellablePromise<void> {
     return $Call.ByID(1987651177);
 }
 
+/**
+ * SaveSettings validates and stores the Settings view's options. Saved codes
+ * are owned by the Receive view (SetSavedCodes) and are kept as they are, so
+ * a stale copy in one view can never undo the other's changes.
+ */
 export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
     return $Call.ByID(1949631069, s);
+}
+
+/**
+ * SetSavedCodes replaces only the remembered receive codes and returns the
+ * updated settings.
+ */
+export function SetSavedCodes(codes: $models.SavedCode[]): $CancellablePromise<$models.Settings> {
+    return $Call.ByID(2431840488, codes).then(($result: any) => {
+        return $$createType7($result);
+    });
 }
 
 /**
@@ -321,6 +336,16 @@ export function StartStoredSend(paths: string[]): $CancellablePromise<void> {
     return $Call.ByID(3284426690, paths);
 }
 
+/**
+ * StatPaths reports existence, kind and size of each path, in order, so the
+ * UI can show folder icons and skip previews that are too large.
+ */
+export function StatPaths(paths: string[]): $CancellablePromise<$models.PathInfo[]> {
+    return $Call.ByID(441886225, paths).then(($result: any) => {
+        return $$createType16($result);
+    });
+}
+
 export function StopRelay(): $CancellablePromise<void> {
     return $Call.ByID(2771655530);
 }
@@ -341,3 +366,5 @@ const $$createType11 = $Create.Array($$createType10);
 const $$createType12 = $Create.Array($Create.Any);
 const $$createType13 = $models.sshHostInfo.createFrom;
 const $$createType14 = $Create.Nullable($$createType13);
+const $$createType15 = $models.PathInfo.createFrom;
+const $$createType16 = $Create.Array($$createType15);

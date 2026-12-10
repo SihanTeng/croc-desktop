@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -217,3 +218,111 @@ func TestValidateSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestCorruptSettingsAreKept(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CROC_CONFIG_DIR", dir)
+	path := filepath.Join(dir, "croc-desktop.json")
+	if err := os.WriteFile(path, []byte(`{"relayPassword": "secret", `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, notice := loadSettingsReport()
+	if notice == "" {
+		t.Fatal("a corrupt settings file must be reported")
+	}
+	if s.RelayAddress != models.DEFAULT_RELAY {
+		t.Fatalf("expected defaults, got %+v", s)
+	}
+	b, err := os.ReadFile(path + ".corrupt")
+	if err != nil || !strings.Contains(string(b), "secret") {
+		t.Fatalf("corrupt file not preserved: %v %q", err, b)
+	}
+}
+
+func TestSettingsFileIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CROC_CONFIG_DIR", dir)
+	if err := saveSettings(defaultSettings()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(dir, "croc-desktop.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtimeGOOS() != "windows" && st.Mode().Perm() != 0o600 {
+		t.Fatalf("settings file mode %v, want 0600", st.Mode().Perm())
+	}
+}
+
+func TestSaveSettingsKeepsSavedCodes(t *testing.T) {
+	t.Setenv("CROC_CONFIG_DIR", t.TempDir())
+	a := NewApp()
+	var events []string
+	a.wireEmit(func(event string, _ interface{}) { events = append(events, event) })
+	if _, err := a.SetSavedCodes([]SavedCode{{Code: " 1234-a-b-c "}, {Code: "1234-a-b-c"}, {Code: ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.GetSettings().SavedCodes; len(got) != 1 || got[0].Code != "1234-a-b-c" || got[0].Name != "1234-a-b-c" {
+		t.Fatalf("saved codes not cleaned: %+v", got)
+	}
+	// a stale copy from the Settings view must not undo the saved code
+	stale := a.GetSettings()
+	stale.SavedCodes = nil
+	stale.RelayPassword = "changed"
+	if err := a.SaveSettings(stale); err != nil {
+		t.Fatal(err)
+	}
+	got := loadSettings()
+	if len(got.SavedCodes) != 1 || got.RelayPassword != "changed" {
+		t.Fatalf("save lost data: %+v", got)
+	}
+	n := 0
+	for _, e := range events {
+		if e == eventSettings {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Fatalf("want 2 %s events, got %v", eventSettings, events)
+	}
+}
+
+func TestValidateProxyAndRelay(t *testing.T) {
+	s := defaultSettings()
+	s.Socks5 = "socks5://"
+	if err := validateSettings(s); err == nil {
+		t.Fatal("a proxy without a host must be rejected")
+	}
+	s.Socks5 = "ftp://proxy:21"
+	if err := validateSettings(s); err == nil {
+		t.Fatal("an unsupported proxy scheme must be rejected")
+	}
+	s.Socks5 = "user:pass@proxy.local:1080"
+	if err := validateSettings(s); err != nil {
+		t.Fatalf("valid proxy rejected: %v", err)
+	}
+	s = defaultSettings()
+	s.RelayAddress, s.RelayAddress6 = "", ""
+	if err := validateSettings(s); err == nil {
+		t.Fatal("no relay at all must be rejected unless local-only")
+	}
+	s.OnlyLocal = true
+	if err := validateSettings(s); err != nil {
+		t.Fatalf("local-only without relay rejected: %v", err)
+	}
+	if _, err := storeClient(Settings{Socks5: "socks5://"}); err == nil {
+		t.Fatal("stored transfers must not connect directly when the proxy is invalid")
+	}
+}
+
+func TestClearedIPv4RelayKeepsIPv6(t *testing.T) {
+	s := defaultSettings()
+	s.RelayAddress = ""
+	s.RelayAddress6 = "[2001:db8::1]:9009"
+	opts := buildCrocOptions(s, true)
+	if opts.RelayAddress6 != "[2001:db8::1]:9009" {
+		t.Fatalf("IPv6 relay dropped: %+v", opts.RelayAddress6)
+	}
+}
+
+func runtimeGOOS() string { return runtime.GOOS }

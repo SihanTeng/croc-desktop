@@ -58,3 +58,38 @@ func TestRelayPasswordDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A stopped relay's shutdown must not stop a relay started right after it.
+func TestRelayRestartKeepsNewRelay(t *testing.T) {
+	rm := newRelayManager()
+	defer rm.stop()
+	ports := []string{"29229", "29230"}
+	for i := 0; i < 3; i++ {
+		if err := rm.start(ports, "pass123"); err != nil {
+			t.Fatalf("start %d: %v", i, err)
+		}
+		if err := waitForPort("29229", 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			rm.stop()
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !rm.state().Running {
+		t.Fatal("the restarted relay was stopped by an earlier run")
+	}
+	if err := waitForPort("29229", 2*time.Second); err != nil {
+		t.Fatalf("restarted relay not listening: %v", err)
+	}
+}
+
+func TestRelayRejectsBadPorts(t *testing.T) {
+	rm := newRelayManager()
+	for _, ports := range [][]string{{"9009", "abc"}, {"9009", "70000"}, {"9009", "9009"}} {
+		if err := rm.start(ports, ""); err == nil {
+			rm.stop()
+			t.Fatalf("ports %v should be rejected", ports)
+		}
+	}
+}

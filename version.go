@@ -5,8 +5,9 @@ import (
 	"strings"
 )
 
-// AppVersion is the croc-desktop product version. The git tag is the single
-// source of truth: release builds inject it at link time via
+// AppVersion is the croc-desktop product version. build/config.yml
+// (info.version) is the single source of truth; release CI stamps it from the
+// git tag with scripts/stamp-version.py. Builds inject it at link time via
 //
 //	-ldflags "-X main.AppVersion=1.2.3"
 //
@@ -38,21 +39,18 @@ func crocModuleVersion() string {
 		return "unknown"
 	}
 	for _, d := range bi.Deps {
-		if d.Path == "github.com/schollz/croc/v11" {
-			v := d.Version
-			if d.Replace != nil && d.Replace.Version != "" && d.Replace.Version != "(devel)" {
-				// replaced modules often use pseudo-versions; prefer replace path tag when short
-				v = d.Replace.Version
+		if d.Path != "github.com/schollz/croc/v11" {
+			continue
+		}
+		v := strings.TrimSpace(d.Version)
+		if d.Replace != nil {
+			if d.Replace.Version != "" && d.Replace.Version != "(devel)" {
+				return strings.TrimSpace(d.Replace.Version)
 			}
-			return strings.TrimSpace(v)
+			// the vendored, patched copy in third_party/croc (go.mod replace)
+			return v + "+desktop"
 		}
-	}
-	// When running `go test` / some builds the main module path may list croc
-	// only via replace; fall back to the go.mod requirement if present.
-	for _, d := range bi.Deps {
-		if strings.Contains(d.Path, "croc") && strings.Contains(d.Path, "v11") {
-			return d.Version
-		}
+		return v
 	}
 	return "unknown"
 }

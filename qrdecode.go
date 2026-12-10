@@ -20,8 +20,29 @@ import (
 // decodeQrText extracts the text of the first QR code found in an image
 // stream. Screenshots of the croc send view (or terminal) work as long as the
 // QR code is visible in them.
+// Limits for images handed to the QR decoder: a small compressed file can
+// declare enormous dimensions and exhaust memory when decoded.
+const (
+	maxQrImageBytes  = 32 << 20
+	maxQrImagePixels = 40_000_000
+)
+
 func decodeQrText(r io.Reader) (string, error) {
-	img, _, err := image.Decode(r)
+	data, err := io.ReadAll(io.LimitReader(r, maxQrImageBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("could not read image: %w", err)
+	}
+	if len(data) > maxQrImageBytes {
+		return "", fmt.Errorf("image is too large")
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return "", fmt.Errorf("could not read image: %w", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxQrImagePixels {
+		return "", fmt.Errorf("image dimensions are too large")
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return "", fmt.Errorf("could not read image: %w", err)
 	}
@@ -59,6 +80,9 @@ func (a *App) DecodeCodeFromBase64(b64 string) (string, error) {
 	if i := strings.Index(b64, ","); i >= 0 && strings.HasPrefix(b64, "data:") {
 		b64 = b64[i+1:]
 	}
+	if base64.StdEncoding.DecodedLen(len(b64)) > maxQrImageBytes {
+		return "", fmt.Errorf("image is too large")
+	}
 	raw, err := base64.StdEncoding.DecodeString(b64)
 	if err != nil {
 		return "", fmt.Errorf("could not decode image data: %w", err)
@@ -75,7 +99,8 @@ func (a *App) PickImage() (string, error) {
 	return app.Dialog.OpenFile().
 		CanChooseFiles(true).
 		SetTitle("Choose a screenshot of the QR code").
-		AddFilter("Images", "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp").
+		// only formats decodeQrText has decoders for
+		AddFilter("Images", "*.png;*.jpg;*.jpeg;*.gif").
 		AddFilter("All files", "*").
 		PromptForSingleSelection()
 }

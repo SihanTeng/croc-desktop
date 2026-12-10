@@ -8,6 +8,7 @@ export {
 
 export {
     AppInfo,
+    PathInfo,
     SSHSessionInfo,
     SavedCode,
     Settings

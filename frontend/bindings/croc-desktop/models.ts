@@ -42,6 +42,42 @@ export class AppInfo {
 }
 
 /**
+ * PathInfo describes a local path for the UI.
+ */
+export class PathInfo {
+    "path": string;
+    "exists": boolean;
+    "isDir": boolean;
+    "size": number;
+
+    /** Creates a new PathInfo instance. */
+    constructor($$source: Partial<PathInfo> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("exists" in $$source)) {
+            this["exists"] = false;
+        }
+        if (!("isDir" in $$source)) {
+            this["isDir"] = false;
+        }
+        if (!("size" in $$source)) {
+            this["size"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PathInfo instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PathInfo {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PathInfo($$parsedSource as Partial<PathInfo>);
+    }
+}
+
+/**
  * SSHSessionInfo lets the terminal view restore itself.
  */
 export class SSHSessionInfo {

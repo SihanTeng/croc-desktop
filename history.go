@@ -44,6 +44,8 @@ type historyManager struct {
 	mu    sync.Mutex
 	path  string // empty means in-memory only
 	items []historyItem
+	// loadErr is set when the history file could not be read at startup
+	loadErr error
 }
 
 func historyPath() string {
@@ -57,18 +59,24 @@ func historyPath() string {
 func newHistoryManager(path string) *historyManager {
 	h := &historyManager{path: path}
 	if path != "" {
+		source := path
 		b, err := os.ReadFile(path)
 		fromLegacy := false
 		if err != nil {
 			// fall back to the pre-rename history file (croc-gui → croc-desktop)
-			legacy := filepath.Join(filepath.Dir(path), "croc-gui-history.json")
-			b, err = os.ReadFile(legacy)
+			source = filepath.Join(filepath.Dir(path), "croc-gui-history.json")
+			b, err = os.ReadFile(source)
 			fromLegacy = err == nil
 		}
 		if err == nil {
-			_ = json.Unmarshal(b, &h.items)
-			// migrate onto the current filename so later loads don't need the legacy path
-			if fromLegacy {
+			if jsonErr := json.Unmarshal(b, &h.items); jsonErr != nil {
+				// keep the unreadable file instead of overwriting it on the
+				// next transfer
+				h.items = nil
+				h.loadErr = jsonErr
+				_, _ = quarantineCorrupt(source)
+			} else if fromLegacy {
+				// migrate onto the current filename so later loads don't need the legacy path
 				h.saveLocked()
 			}
 		}
@@ -112,11 +120,8 @@ func (h *historyManager) saveLocked() {
 	if err != nil {
 		return
 	}
-	// the config dir is only created lazily (mirrors saveSettings)
-	if err := os.MkdirAll(filepath.Dir(h.path), 0o700); err != nil {
-		return
-	}
-	_ = os.WriteFile(h.path, b, 0o644)
+	// private: entries hold received text and file paths
+	_ = writeFileAtomic(h.path, b, 0o600)
 }
 
 func truncateText(s string, max int) string {

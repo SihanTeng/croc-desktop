@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	crocli "github.com/schollz/croc/v11/src/cli"
@@ -35,37 +35,40 @@ type storedResult struct {
 
 // storeClient builds a stored-transfer client that uses the desktop's proxy
 // settings; storeclient's default reads the CLI's process-wide proxy globals.
-func storeClient(s Settings) *storeclient.Client {
+// A proxy setting that does not parse is an error rather than a silent
+// direct connection, which would reveal the user's address.
+func storeClient(s Settings) (*storeclient.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	proxy, scheme := strings.TrimSpace(s.Socks5), "socks5://"
-	if proxy == "" {
-		proxy, scheme = strings.TrimSpace(s.HttpProxy), "http://"
+	proxy, err := proxyURL(s.Socks5, "socks5")
+	if err != nil {
+		return nil, fmt.Errorf("invalid SOCKS5 proxy: %w", err)
 	}
-	if proxy != "" {
-		if !strings.Contains(proxy, "://") {
-			proxy = scheme + proxy
+	if proxy == nil {
+		if proxy, err = proxyURL(s.HttpProxy, "http"); err != nil {
+			return nil, fmt.Errorf("invalid HTTP proxy: %w", err)
 		}
-		if u, err := url.Parse(proxy); err == nil {
-			transport.Proxy = http.ProxyURL(u)
-		}
+	}
+	if proxy != nil {
+		transport.Proxy = http.ProxyURL(proxy)
 	}
 	return &storeclient.Client{HTTP: &http.Client{
 		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("stored-transfer redirects are not allowed")
 		},
-	}}
+	}}, nil
 }
 
 // storedProgress adapts storeclient progress to the transfer progress event.
 func (a *App) storedProgress() storeclient.Callbacks {
+	var started sync.Once
 	return storeclient.Callbacks{
 		Progress: func(p storeclient.Progress) {
 			if p.TotalSize == 0 {
 				return
 			}
-			a.tm.emitEvent(eventState, "transferring")
-			a.tm.emitEvent(eventProgress, croc.ProgressEvent{
+			started.Do(func() { a.tm.emitEvent(eventState, "transferring") })
+			a.tm.progress.offer(croc.ProgressEvent{
 				Filename: p.FileName, BytesDone: p.FileBytes, BytesTotal: p.FileSize,
 				FilesDone: p.FileIndex, FilesTotal: p.FileCount,
 			})
@@ -103,6 +106,10 @@ func (a *App) StartStoredSend(paths []string) error {
 	if err != nil {
 		return fmt.Errorf("invalid stored-transfer lifetime: %w", err)
 	}
+	client, err := storeClient(settings)
+	if err != nil {
+		return err
+	}
 	ctx, err := a.tm.tryStart(true)
 	if err != nil {
 		return err
@@ -113,7 +120,7 @@ func (a *App) StartStoredSend(paths []string) error {
 	origin := strings.TrimSpace(orDefault(settings.StoreURL, defaultWebURL))
 	a.logInfo("transfer", "uploading %d file(s) as a stored transfer to %s", len(files), origin)
 	go func() {
-		result, err := storeClient(settings).UploadWithOptions(ctx, origin, paths,
+		result, err := client.UploadWithOptions(ctx, origin, paths,
 			storeclient.UploadOptions{Downloads: downloads, Expiration: expiration}, a.storedProgress())
 		if err == nil {
 			err = a.publishStored(result)
@@ -149,6 +156,13 @@ func (a *App) startStoredReceive(value, outDir string) error {
 	if err != nil {
 		return err
 	}
+	a.settingsMu.Lock()
+	settings := a.settings
+	a.settingsMu.Unlock()
+	client, err := storeClient(settings)
+	if err != nil {
+		return err
+	}
 	absDir, err := a.prepareReceiveDir(outDir)
 	if err != nil {
 		return err
@@ -157,15 +171,12 @@ func (a *App) startStoredReceive(value, outDir string) error {
 	if err != nil {
 		return err
 	}
-	a.settingsMu.Lock()
-	settings := a.settings
-	a.settingsMu.Unlock()
 	ctx = withProxySettings(ctx, settings)
 	a.tm.setReceiveDir(absDir)
 	a.tm.emitEvent(eventState, "connecting")
 	a.logInfo("transfer", "receiving stored transfer %s into %s", share.ID, absDir)
 	go func() {
-		a.tm.finish(a.receiveStored(ctx, storeClient(settings), share, absDir, settings.Overwrite))
+		a.tm.finish(a.receiveStored(ctx, client, share, absDir, settings.Overwrite))
 	}()
 	return nil
 }
@@ -218,9 +229,13 @@ func (a *App) RevokeStoredTransfer(id string) error {
 	a.settingsMu.Lock()
 	settings := a.settings
 	a.settingsMu.Unlock()
+	client, err := storeClient(settings)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(withProxySettings(context.Background(), settings), time.Minute)
 	defer cancel()
-	if err := crocli.RevokeStored(ctx, storeClient(settings), id); err != nil {
+	if err := crocli.RevokeStored(ctx, client, id); err != nil {
 		return err
 	}
 	a.logInfo("transfer", "revoked stored transfer %s", id)
