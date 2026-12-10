@@ -100,7 +100,7 @@ irm https://raw.githubusercontent.com/SihanTeng/croc-desktop/main/install.ps1 | 
 | **macOS 13+** (Apple Silicon) | DMG → `/Applications` | Ad-hoc signed — first open may need **Privacy & Security → Open Anyway** |
 | **Windows** (x64) | MSI via `msiexec` | May prompt for administrator approval |
 
-Optional: pin a version with `CROC_DESKTOP_VERSION=v0.2.1` (Unix) or `$env:CROC_DESKTOP_VERSION = "v0.2.1"` (PowerShell) before the one-liner.
+Optional: pin a version with `CROC_DESKTOP_VERSION=v0.2.3` (Unix) or `$env:CROC_DESKTOP_VERSION = "v0.2.3"` (PowerShell) before the one-liner.
 
 Both scripts verify the download against the release's `SHA256SUMS` and refuse to install on a mismatch or a missing entry. For manual downloads, check the file the same way (`sha256sum -c --ignore-missing SHA256SUMS`, or `shasum -a 256` on macOS) and, optionally, its build provenance with `gh attestation verify <file> --repo SihanTeng/croc-desktop`.
 
@@ -442,8 +442,8 @@ publishes the GitHub Release, and updates the Homebrew cask in
 (skips silently if `HOMEBREW_TAP_GITHUB_TOKEN` is unset):
 
 ```sh
-scripts/stamp-version.py 0.2.2   # bump build/config.yml + derived assets, commit
-git tag v0.2.2 && git push --tags
+scripts/stamp-version.py 0.2.4   # bump build/config.yml + derived assets, commit
+git tag v0.2.4 && git push --tags
 ```
 
 `build/config.yml` (`info.version`) is the single source of truth for the

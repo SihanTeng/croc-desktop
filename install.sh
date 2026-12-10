@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/SihanTeng/croc-desktop/main/install.sh | bash
 #
 # Optional:
-#   CROC_DESKTOP_VERSION=v0.2.1 curl -fsSL ... | bash   # pin a release tag
+#   CROC_DESKTOP_VERSION=v0.2.3 curl -fsSL ... | bash   # pin a release tag
 #   INSTALL_DIR=~/bin curl -fsSL ... | bash             # Linux AppImage dest (default ~/.local/bin)
 #   GITHUB_TOKEN=...  curl -fsSL ... | bash             # higher API rate limit
 #
@@ -94,7 +94,7 @@ detect_platform() {
 get_latest_version() {
   local requested="${CROC_DESKTOP_VERSION:-}"
   if [ -n "$requested" ]; then
-    # Allow CROC_DESKTOP_VERSION=0.2.1 or v0.2.1
+    # Allow CROC_DESKTOP_VERSION=0.2.3 or v0.2.3
     case "$requested" in
       v*) LATEST_VERSION="$requested" ;;
       *)  LATEST_VERSION="v${requested}" ;;

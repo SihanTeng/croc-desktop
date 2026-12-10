@@ -17,13 +17,13 @@ info:
   description: "GUI for croc — encrypted peer-to-peer file transfer"
   copyright: "© 2026 SihanTeng"
   comments: "croc-desktop"
-  version: "0.2.1"
+  version: "0.2.3"
 
 # iOS (used by wails3 task ios:* / ios:xcode)
 ios:
   bundleID: "io.github.sihanteng.croc-desktop"
   displayName: "croc-desktop"
-  version: "0.2.1"
+  version: "0.2.3"
   minIOSVersion: "15.0"
   company: "SihanTeng"
   comments: "croc mobile"

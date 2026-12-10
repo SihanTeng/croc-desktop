@@ -108,7 +108,7 @@ const previewStub: Partial<BackendApi> = {
   GetAppInfo: () =>
     Promise.resolve(
       Models.AppInfo.createFrom({
-        version: "0.2.0",
+        version: "0.0.0-preview",
         crocVersion: "preview",
         defaultRelay: "croc.schollz.com",
         defaultRelay6: "croc6.schollz.com",

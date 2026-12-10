@@ -20,7 +20,7 @@
         PackageDisplayName="croc-desktop"
         PublisherName="CN=SihanTeng"
         PublisherDisplayName="SihanTeng"
-        Version="0.2.1.0"
+        Version="0.2.3.0"
         PackageDescription="Desktop GUI for croc — encrypted peer-to-peer file transfer">
         <Capabilities>
             <Capability Name="runFullTrust" />

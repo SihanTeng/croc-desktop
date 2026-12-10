@@ -3,7 +3,7 @@
 #   irm https://raw.githubusercontent.com/SihanTeng/croc-desktop/main/install.ps1 | iex
 #
 # Optional (set before piping to iex):
-#   $env:CROC_DESKTOP_VERSION = "v0.2.1"   # pin a release tag
+#   $env:CROC_DESKTOP_VERSION = "v0.2.3"   # pin a release tag
 #   $env:REPO = "SihanTeng/croc-desktop"
 #   $env:GITHUB_TOKEN = "..."              # higher API rate limit
 #

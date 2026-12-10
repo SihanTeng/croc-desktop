@@ -14,7 +14,7 @@
   <Identity 
     Name="io.github.sihanteng.croc-desktop"
     Publisher="CN=SihanTeng"
-    Version="0.2.1.0" 
+    Version="0.2.3.0" 
     ProcessorArchitecture="x64" />
   
   <Properties>
