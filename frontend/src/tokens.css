@@ -1,4 +1,4 @@
-/* croc-desktop design tokens — locked by design.md (theme: Cobalt).
+/* croc-desktop design tokens — locked by docs/design.md (theme: Cobalt).
  * Every colour, font, space, and ease in the app references these names. */
 
 @font-face {
@@ -76,7 +76,7 @@
   --dur-press: 60ms;
   --dur-short: 220ms;
   --dur-long: 420ms;
-  --dur-reduced: 150ms; /* reduced-motion ceiling (design.md) */
+  --dur-reduced: 150ms; /* reduced-motion ceiling (docs/design.md) */
 
   /* shape */
   --radius-control: 6px;
