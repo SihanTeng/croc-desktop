@@ -1,0 +1,110 @@
+name: Verify install
+
+# Installs a published release with the one-line installers, the way the
+# README tells users to, and checks the result on each platform. The scripts
+# come from the release's own tag, and the release is looked up through the
+# API like a user's install, so this covers release lookup, SHA256SUMS
+# verification, the install and a first launch.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to install (must be the latest release)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install with install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/${REPO}/${TAG}/install.sh" | bash
+
+      - name: Check the Linux install
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$HOME/.local/bin/croc-desktop"
+          test -x "$app"
+          test -f "$HOME/.local/share/applications/croc-desktop.desktop"
+          gh release download "$TAG" --repo "$REPO" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          want=$(awk -v f="croc-desktop_${TAG}_linux-amd64.AppImage" '$2 == f {print $1}' "$RUNNER_TEMP/SHA256SUMS")
+          got=$(sha256sum "$app" | cut -d' ' -f1)
+          test -n "$want" && test "$want" = "$got"
+          echo "installed AppImage matches SHA256SUMS ($got)"
+
+      - name: Check the macOS install
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=/Applications/croc-desktop.app
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          echo "installed version: $version"
+          test "$version" = "${TAG#v}"
+          test -x "$app/Contents/MacOS/$exe"
+          # first launch: the app must start and stay up
+          "$app/Contents/MacOS/$exe" > "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          sleep 10
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/app.log"
+            echo "::error::croc-desktop exited during startup"
+            exit 1
+          fi
+          kill "$pid"
+          echo "launched and running after 10s"
+
+      - name: Install with install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm "https://raw.githubusercontent.com/$env:REPO/$env:TAG/install.ps1" | iex
+
+      - name: Check the Windows install
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:ProgramFiles "croc-desktop\croc-desktop.exe"
+          if (-not (Test-Path $exe)) { throw "croc-desktop.exe not installed at $exe" }
+          (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductVersion, ProductName, FileDescription
+          # the version Windows shows under Installed apps
+          $keys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+                  "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue |
+                   Where-Object { $_.DisplayName -eq "croc-desktop" } | Select-Object -First 1
+          if ($null -eq $entry) { throw "croc-desktop is not registered as an installed app" }
+          Write-Host "registered version: $($entry.DisplayVersion)"
+          $want = $env:TAG.TrimStart("v")
+          if (-not "$($entry.DisplayVersion)".StartsWith($want)) { throw "registered $($entry.DisplayVersion), want $want" }
+          # first launch: the app must start and stay up
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 10
+          if ($p.HasExited) { throw "croc-desktop exited during startup (code $($p.ExitCode))" }
+          Stop-Process -Id $p.Id
+          Write-Host "launched and running after 10s"
