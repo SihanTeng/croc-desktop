@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Reference copy only: `wails3 tool msix` (wails3 task windows:package
+     FORMAT=msix) renders its own embedded AppxManifest template and generates
+     the Assets\*.png logos at package time, so they are not checked in here.
+     MSIX is not built by CI. Version is stamped by scripts/stamp-version.py. -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
@@ -10,7 +14,7 @@
   <Identity 
     Name="io.github.sihanteng.croc-desktop"
     Publisher="CN=SihanTeng"
-    Version="0.2.0.0" 
+    Version="0.2.1.0" 
     ProcessorArchitecture="x64" />
   
   <Properties>
@@ -29,7 +33,7 @@
   </Resources>
   
   <Applications>
-    <Application Id="io.github.sihanteng.croc-desktop" Executable="croc-desktop" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="io.github.sihanteng.croc-desktop" Executable="croc-desktop.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="croc-desktop"
         Description="Desktop GUI for croc — encrypted peer-to-peer file transfer"
@@ -41,7 +45,7 @@
       </uap:VisualElements>
       
       <Extensions>
-        <desktop:Extension Category="windows.fullTrustProcess" Executable="croc-desktop" />
+        <desktop:Extension Category="windows.fullTrustProcess" Executable="croc-desktop.exe" />
         
         
       </Extensions>

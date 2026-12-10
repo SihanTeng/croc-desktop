@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Run the browser E2E suite.
 #
-# - If something already serves http://localhost:34115, the tests run against
-#   it (transfers go over the public croc relay). Only a server-mode instance
-#   is useful there: `wails3 dev` gives external browsers no /wails bridge.
+# - If a Wails server-mode backend already answers at $E2E_APP_URL (default
+#   http://localhost:34125; its /health endpoint must return {"status":"ok"}),
+#   the tests run against it (transfers go over the public croc relay). The
+#   default deliberately differs from the Vite dev port (34115): a dev server
+#   or `wails3 dev` gives external browsers no /wails bridge.
+#   The global teardown does NOT clear history/logs of such an instance.
 # - Otherwise a hermetic sandbox is booted: a local relay, an isolated
 #   CROC_CONFIG_DIR, and the app in Wails v3 *server mode* (headless HTTP+WS,
 #   no webview/X). This is the mode CI uses.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-URL="${E2E_APP_URL:-http://localhost:34115}"
+URL="${E2E_APP_URL:-http://localhost:34125}"
+export E2E_APP_URL="$URL"
 APP_PORT="$(node -e 'process.stdout.write(new URL(process.argv[1]).port || "80")' "$URL")"
 RELAY_BASE="${E2E_RELAY_BASE:-29309}"
 
@@ -24,9 +28,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if curl -sf "$URL" -o /dev/null 2>&1; then
-  echo ">> using the running app at $URL"
+# A real backend, not just anything listening on the port: Wails server mode
+# serves /health itself; a Vite dev server would answer with index.html.
+backend_up() {
+  curl -sf --max-time 5 "$URL/health" 2>/dev/null | grep -q '"status":"ok"'
+}
+
+if backend_up; then
+  echo ">> using the running app at $URL (its history/logs are left untouched)"
 else
+  if curl -s -o /dev/null --max-time 5 "$URL" 2>/dev/null; then
+    echo "!! something is listening at $URL but it is not a croc-desktop server-mode backend"
+    echo "!! (no /health). Stop it, or point E2E_APP_URL at a free port."
+    exit 1
+  fi
   echo ">> no app at $URL; booting a sandboxed instance"
   SANDBOX="$(mktemp -d)"
   export E2E_RELAY="127.0.0.1:$RELAY_BASE"
@@ -62,13 +77,15 @@ JSON
   CROC_CONFIG_DIR="$SANDBOX/config" WAILS_SERVER_PORT="$APP_PORT" \
     "$SANDBOX/croc-desktop-server" &
   APP_PID=$!
+  # tells teardown.mjs it may wipe history/logs: this instance is ours
+  export E2E_SANDBOX=1
 
   echo ">> waiting for the app (first build can take a few minutes)"
   for _ in $(seq 1 240); do
-    curl -sf "$URL" -o /dev/null 2>&1 && break
+    backend_up && break
     sleep 1
   done
-  curl -sf "$URL" -o /dev/null 2>&1 || { echo "!! app never came up"; exit 1; }
+  backend_up || { echo "!! app never came up"; exit 1; }
 fi
 
 npm ci --no-audit --no-fund

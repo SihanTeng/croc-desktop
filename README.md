@@ -100,7 +100,9 @@ irm https://raw.githubusercontent.com/SihanTeng/croc-desktop/main/install.ps1 | 
 | **macOS 13+** (Apple Silicon) | DMG → `/Applications` | Ad-hoc signed — first open may need **Privacy & Security → Open Anyway** |
 | **Windows** (x64) | MSI via `msiexec` | May prompt for administrator approval |
 
-Optional: pin a version with `VERSION=v0.2.0` (Unix) or `$env:VERSION = "v0.2.0"` (PowerShell) before the one-liner.
+Optional: pin a version with `CROC_DESKTOP_VERSION=v0.2.1` (Unix) or `$env:CROC_DESKTOP_VERSION = "v0.2.1"` (PowerShell) before the one-liner.
+
+Both scripts verify the download against the release's `SHA256SUMS` and refuse to install on a mismatch or a missing entry. For manual downloads, check the file the same way (`sha256sum -c --ignore-missing SHA256SUMS`, or `shasum -a 256` on macOS) and, optionally, its build provenance with `gh attestation verify <file> --repo SihanTeng/croc-desktop`.
 
 ### Manual download
 
@@ -430,7 +432,9 @@ npm --prefix frontend test
 ./e2e/run.sh
 ```
 
-More detail: `e2e/README.md`, `design.md`, and Taskfiles under `build/`.
+More detail: `e2e/README.md`, `docs/design.md`, and Taskfiles under `build/`.
+Packaging lives under `build/` per platform (`build/linux/appimage/`,
+`build/linux/nfpm/`, `build/windows/wix/`, `build/darwin/homebrew/`).
 
 **Releasing:** push a version tag — CI builds all three desktop platforms,
 publishes the GitHub Release, and updates the Homebrew cask in
@@ -438,12 +442,17 @@ publishes the GitHub Release, and updates the Homebrew cask in
 (skips silently if `HOMEBREW_TAP_GITHUB_TOKEN` is unset):
 
 ```sh
-git tag v0.2.1 && git push --tags
+scripts/stamp-version.py 0.2.2   # bump build/config.yml + derived assets, commit
+git tag v0.2.2 && git push --tags
 ```
 
-The tag is the single source of truth for the version: it is injected into
-the binary, the macOS bundle plist, the Windows resources, and the MSI at
-build time — no version files need manual bumps.
+`build/config.yml` (`info.version`) is the single source of truth for the
+version. Release CI re-stamps it, and every derived asset (Windows resources,
+MSI, Apple plists), from the tag, and it is injected into the binary, macOS
+bundle plist and Linux packages at build time. Tags must be plain `vX.Y.Z`:
+the Windows job fails on pre-release tags because an MSI cannot tell
+`1.2.3-rc.1` from `1.2.3`. Releases ship a `SHA256SUMS` file and GitHub build
+provenance attestations.
 
 **How it works (short):** the app depends on a croc fork with a hooks layer so
 progress and prompts are events in the UI, not a spawned CLI. See `go.mod`

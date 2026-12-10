@@ -52,8 +52,9 @@ public class WailsPathHandler implements WebViewAssetLoader.PathHandler {
 
         // Create response
         InputStream inputStream = new ByteArrayInputStream(data);
+        // Served same-origin (https://wails.localhost); no CORS headers, so no
+        // other origin can read app assets.
         Map<String, String> headers = new HashMap<>();
-        headers.put("Access-Control-Allow-Origin", "*");
         headers.put("Cache-Control", "no-cache");
 
         return new WebResourceResponse(

@@ -2,10 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- iOS development entitlements. Applied to device builds only
-         (task ios:package IOS_PLATFORM=device). Add capability keys here
-         (e.g. aps-environment) as your app needs them. -->
-    <key>get-task-allow</key>
+    <!-- Release/distribution entitlements, applied to device builds signed
+         with a non-development identity (see ENTITLEMENTS_FILE in
+         build/ios/Taskfile.yml). No get-task-allow: distribution builds must
+         not allow debugger attach. Keep in sync with entitlements.dev.plist.
+
+         com.apple.developer.networking.multicast: croc finds peers on the LAN
+         with UDP multicast, which iOS 14+ blocks without it. Apple grants it
+         per team on request
+         (https://developer.apple.com/contact/request/networking-multicast)
+         and the provisioning profile must include it, or signing fails. -->
+    <key>com.apple.developer.networking.multicast</key>
     <true/>
 </dict>
 </plist>

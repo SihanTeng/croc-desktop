@@ -13,9 +13,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.2.1</string>
     <key>CFBundleVersion</key>
-    <string>0.2.0</string>
+    <string>0.2.1</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>MinimumOSVersion</key>
@@ -41,6 +41,13 @@
     </array>
     <key>NSCameraUsageDescription</key>
     <string>Scan a croc transfer QR code to fill in the receive code.</string>
+    <!-- iOS 14+ local-network privacy prompt: croc discovers peers on the
+         LAN (UDP multicast) and connects to them / local relays directly.
+         No NSBonjourServices: croc does not use Bonjour/mDNS service types.
+         Multicast also needs the com.apple.developer.networking.multicast
+         entitlement (see entitlements.plist). -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>croc-desktop finds and connects to the other device on your local network to transfer files directly.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

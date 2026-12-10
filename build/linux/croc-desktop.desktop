@@ -1,10 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=croc-desktop
+GenericName=File Transfer
+Comment=Easily and securely transfer files between computers
 Exec=croc-desktop
 Icon=croc-desktop
-Categories=Development;
 Terminal=false
-Keywords=wails
-Version=1.0
-StartupNotify=false
+Categories=Network;FileTransfer;Utility;
+Keywords=croc;file;transfer;send;receive;share;encrypted;peer-to-peer;
+StartupWMClass=croc-desktop

@@ -2,7 +2,7 @@
 # Builds the croc-desktop AppImage from a Linux binary linked against
 # WebKitGTK 4.1 (GTK3).
 #
-#   packaging/linux/build-appimage.sh <binary> <icon.png> <output.AppImage>
+#   build/linux/appimage/build-appimage.sh <binary> <icon.png> <output.AppImage>
 #
 # Why this is not a plain `linuxdeploy -e <binary>`:
 #
@@ -40,13 +40,37 @@ binary="$(realpath "$1")"
 icon="$(realpath "$2")"
 output="$(realpath -m "$3")"
 name=croc-desktop
-desktop_file="$here/$name.desktop"
+# The single desktop entry shared with the deb/rpm/arch packages (nfpm).
+desktop_file="$(cd "$here/.." && pwd)/$name.desktop"
 work="${APPIMAGE_WORKDIR:-$(mktemp -d)}"
 appdir="$work/AppDir"
 
 arch="$(uname -m)"
-# Pinned for reproducibility; bump deliberately.
+# Build tools are downloaded and executed, so each one is pinned to an
+# immutable release/commit AND its sha256 is verified before use. Bump both
+# deliberately (checksums: `gh api repos/linuxdeploy/linuxdeploy/releases/tags/<tag>`
+# lists each asset's digest).
+linuxdeploy_tag=1-alpha-20251107-1
+case "$arch" in
+    x86_64)  linuxdeploy_sha256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d ;;
+    aarch64) linuxdeploy_sha256=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff ;;
+    *) echo "error: no pinned linuxdeploy checksum for $arch" >&2; exit 1 ;;
+esac
 plugin_gtk_commit=7a3fbc31a9e5075073ff8790f26effbac5f84453
+plugin_gtk_sha256=b0f4cbc684a0103a9651f0955b635eaea0096b3a66c0f5a2c2aa337960375171
+
+# verify_sha256 <file> <expected>: abort (and delete the file) on mismatch.
+verify_sha256() {
+    local actual
+    actual="$(sha256sum "$1" | cut -d' ' -f1)"
+    if [ "$actual" != "$2" ]; then
+        echo "error: sha256 mismatch for $1" >&2
+        echo "  expected $2" >&2
+        echo "  actual   $actual" >&2
+        rm -f "$1"
+        exit 1
+    fi
+}
 
 # --- locate WebKit's helper directory -------------------------------------
 webkit_libdir="$(pkg-config --variable=libdir webkit2gtk-4.1)"
@@ -68,12 +92,15 @@ bundled_helper_dir="$appdir/usr${helper_dir#/usr}"
 # --- tools -----------------------------------------------------------------
 mkdir -p "$work/tools"
 linuxdeploy="$work/tools/linuxdeploy-$arch.AppImage"
-if [ ! -x "$linuxdeploy" ]; then
-    curl -fsSLo "$linuxdeploy" "https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
-    chmod +x "$linuxdeploy"
+if [ ! -f "$linuxdeploy" ]; then
+    curl -fsSLo "$linuxdeploy" "https://github.com/linuxdeploy/linuxdeploy/releases/download/$linuxdeploy_tag/linuxdeploy-$arch.AppImage"
 fi
+# Verified on every run, including a cached copy in APPIMAGE_WORKDIR.
+verify_sha256 "$linuxdeploy" "$linuxdeploy_sha256"
+chmod +x "$linuxdeploy"
 plugin_gtk="$work/tools/linuxdeploy-plugin-gtk.sh"
 curl -fsSLo "$plugin_gtk" "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/$plugin_gtk_commit/linuxdeploy-plugin-gtk.sh"
+verify_sha256 "$plugin_gtk" "$plugin_gtk_sha256"
 grep -q '^export GDK_BACKEND=x11' "$plugin_gtk" || { echo "error: plugin-gtk changed; review the GDK_BACKEND override" >&2; exit 1; }
 sed -i '/^export GDK_BACKEND=x11/d' "$plugin_gtk"
 chmod +x "$plugin_gtk"
@@ -100,7 +127,7 @@ for hook in "$this_dir"/apprun-hooks/*.sh; do
     [ -f "$hook" ] && . "$hook"
 done
 # The bundled libwebkit2gtk finds its helper programs relative to the
-# working directory (see packaging/linux/build-appimage.sh).
+# working directory (see build/linux/appimage/build-appimage.sh).
 cd "$this_dir/usr" || exit 1
 exec "$this_dir/usr/bin/croc-desktop" "$@"
 EOF

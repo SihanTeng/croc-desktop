@@ -1,7 +1,7 @@
 # Homebrew cask template for croc-desktop.
 # release.yml (publish-homebrew job) renders the version and sha256 from the
 # tag and the freshly built DMG, then pushes the result to
-# SihanTeng/homebrew-tap. Do not hand-edit versions here.
+# <owner>/homebrew-tap. Do not hand-edit versions here.
 cask "croc-desktop" do
   version "{{VERSION}}"
   sha256 "{{SHA256}}"
@@ -19,7 +19,10 @@ cask "croc-desktop" do
   # Releases are ad-hoc signed (no Developer ID/notarization yet), and
   # Gatekeeper refuses quarantined ad-hoc apps. Strip the quarantine
   # attribute at install so the app opens on first try (same approach as
-  # kage's cask). Remove this once releases are notarized.
+  # kage's cask). This bypasses Gatekeeper, which is acceptable only because
+  # Homebrew has already verified the DMG against the sha256 above (rendered
+  # by release.yml from the release's SHA256SUMS-checked DMG); never change
+  # sha256 to :no_check while this stays. Remove once releases are notarized.
   postflight do
     system_command "/usr/bin/xattr",
                    args: ["-dr", "com.apple.quarantine", "#{appdir}/croc-desktop.app"]

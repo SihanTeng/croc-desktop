@@ -22,7 +22,7 @@ Unicode true
 ## !define INFO_PROJECTNAME    "my-project" # Default "croc-desktop"
 ## !define INFO_COMPANYNAME    "My Company" # Default "SihanTeng"
 ## !define INFO_PRODUCTNAME    "My Product Name" # Default "croc-desktop"
-## !define INFO_PRODUCTVERSION "1.0.0"     # Default "0.2.0"
+## !define INFO_PRODUCTVERSION "1.0.0"     # Default: build/config.yml info.version (scripts/stamp-version.py)
 ## !define INFO_COPYRIGHT      "(c) Now, My Company" # Default "© 2026 SihanTeng"
 ###
 ## !define PRODUCT_EXECUTABLE  "Application.exe"      # Default "${INFO_PROJECTNAME}.exe"

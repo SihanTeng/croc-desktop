@@ -1,18 +1,21 @@
-# Feel free to remove those if you don't want/need to use them.
-# Make sure to check the documentation at https://nfpm.goreleaser.com
+# nfpm config for the deb / rpm / Arch packages (wails3 task linux:package).
+# Docs: https://nfpm.goreleaser.com
 #
-# The lines below are called `modelines`. See `:help modeline`
+# ${VERSION} and ${GOARCH} are expanded from the environment by nfpm; the
+# build/linux/Taskfile.yml generate:* tasks export VERSION from the git tag
+# (CI: APP_VERSION), so no version is hardcoded here.
 
 name: "croc-desktop"
 arch: ${GOARCH}
 platform: "linux"
-version: "0.2.0"
-section: "default"
-priority: "extra"
-maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
+version: ${VERSION}
+version_schema: semver
+section: "net"
+priority: "optional"
+maintainer: "SihanTeng (https://github.com/SihanTeng/croc-desktop)"
 description: "Desktop GUI for croc — encrypted peer-to-peer file transfer"
-vendor: "croc"
-homepage: "https://wails.io"
+vendor: "SihanTeng"
+homepage: "https://github.com/SihanTeng/croc-desktop"
 license: "MIT"
 release: "1"
 
@@ -24,57 +27,28 @@ contents:
   - src: "./build/linux/croc-desktop.desktop"
     dst: "/usr/share/applications/croc-desktop.desktop"
 
-# Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
+# Every Linux build uses -tags gtk3 (GTK 3 + WebKit2GTK 4.1; see EXTRA_TAGS in
+# Taskfile.yml and release.yml), so depend on that stack, not GTK4/WebKitGTK 6.
 depends:
-  - libgtk-4-1
-  - libwebkitgtk-6.0-4
+  - libgtk-3-0
+  - libwebkit2gtk-4.1-0
 
 # Distribution-specific overrides for different package formats
 overrides:
   # RPM packages for Fedora / RHEL / AlmaLinux / Rocky Linux
   rpm:
     depends:
-      - gtk4
-      - webkitgtk6.0
+      - gtk3
+      - webkit2gtk4.1
 
   # Arch Linux packages
   archlinux:
     depends:
-      - gtk4
-      - webkitgtk-6.0
+      - gtk3
+      - webkit2gtk-4.1
 
 # scripts section to ensure desktop database is updated after install
 scripts:
   postinstall: "./build/linux/nfpm/scripts/postinstall.sh"
-  # You can also add preremove, postremove if needed
   # preremove: "./build/linux/nfpm/scripts/preremove.sh"
   # postremove: "./build/linux/nfpm/scripts/postremove.sh"
-
-# If you build your app with -tags gtk3 (legacy WebKit2GTK 4.1 stack — supported through v3.0.x, removed in v3.1),
-# replace the depends/overrides above with these:
-#
-# depends:
-#   - libgtk-3-0
-#   - libwebkit2gtk-4.1-0
-# overrides:
-#   rpm:
-#     depends:
-#       - gtk3
-#       - webkit2gtk4.1
-#   archlinux:
-#     depends:
-#       - gtk3
-#       - webkit2gtk-4.1
-#
-# replaces:
-#   - foobar
-# provides:
-#   - bar
-# recommends:
-#   - whatever
-# suggests:
-#   - something-else
-# conflicts:
-#   - not-foo
-#   - not-bar
-# changelog: "changelog.yaml"

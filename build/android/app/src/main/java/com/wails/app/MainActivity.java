@@ -11,6 +11,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -80,6 +81,11 @@ public class MainActivity extends AppCompatActivity {
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
 
+    // croc finds peers on the LAN with UDP multicast, which Android filters
+    // unless a MulticastLock is held. Held only while the app is visible: the
+    // lock costs battery, and transfers are started from the foreground.
+    private WifiManager.MulticastLock multicastLock;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -146,8 +152,9 @@ public class MainActivity extends AppCompatActivity {
                         byte[] data = bridge.serveAsset(fullPath, request.getMethod(), "{}");
                         if (data != null && data.length > 0) {
                             java.io.InputStream inputStream = new java.io.ByteArrayInputStream(data);
+                            // Same-origin only (https://wails.localhost): no CORS
+                            // headers, so no other origin can read these responses.
                             java.util.Map<String, String> headers = new java.util.HashMap<>();
-                            headers.put("Access-Control-Allow-Origin", "*");
                             headers.put("Cache-Control", "no-cache");
                             headers.put("Content-Type", "application/json");
 
@@ -184,6 +191,22 @@ public class MainActivity extends AppCompatActivity {
                 return super.shouldInterceptRequest(view, request);
             }
 
+            // Navigation lock. The "wails" JavaScript interface (see below) is
+            // exposed to whatever page the WebView shows, so only the app's own
+            // origin may ever be loaded here; every other URL is handed to an
+            // external app (browser, mail client) and never rendered in-app.
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleNavigation(request.getUrl());
+            }
+
+            // API 21-23 only call the String overload.
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleNavigation(Uri.parse(url));
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
@@ -195,8 +218,51 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Add JavaScript interface for Go communication
+        // Add JavaScript interface for Go communication.
+        //
+        // addJavascriptInterface injects into every frame regardless of origin.
+        // Migrating to WebViewCompat.addWebMessageListener (which takes an
+        // origin allow-list) would also need the Wails JS runtime's transport
+        // changed and can't be validated without a device, so the interface is
+        // kept; its exposure is bounded by the navigation lock above (only
+        // https://wails.localhost loads in this WebView) and by the app's
+        // frontend never embedding third-party frames.
         webView.addJavascriptInterface(new WailsJSBridge(bridge, webView), "wails");
+    }
+
+    /** True for the app's own origin, https://wails.localhost (default port). */
+    private static boolean isAppOrigin(@Nullable Uri uri) {
+        return uri != null
+                && WAILS_SCHEME.equalsIgnoreCase(uri.getScheme())
+                && WAILS_HOST.equalsIgnoreCase(uri.getHost())
+                && uri.getPort() == -1;
+    }
+
+    /**
+     * Decide a top-level navigation: false lets the WebView load it (app origin
+     * only); true means it was handled here. http(s)/mailto links open in an
+     * external app; any other scheme (intent:, file:, javascript:, ...) is
+     * dropped.
+     */
+    private boolean handleNavigation(@Nullable Uri uri) {
+        if (isAppOrigin(uri)) {
+            return false;
+        }
+        String scheme = uri != null && uri.getScheme() != null ? uri.getScheme().toLowerCase(java.util.Locale.ROOT) : "";
+        if (scheme.equals("https") || scheme.equals("http") || scheme.equals("mailto")) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+                startActivity(intent);
+            } catch (android.content.ActivityNotFoundException e) {
+                Log.w(TAG, "No app to open external link");
+            }
+        } else {
+            Log.w(TAG, "Blocked navigation to scheme: " + scheme);
+        }
+        return true;
     }
 
     private void loadApplication() {
@@ -217,7 +283,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         try {
-            File dir = new File(getCacheDir(), "captures");
+            File dir = capturesDir();
             if (!dir.exists()) dir.mkdirs();
             pendingCaptureFile = new File(dir, "capture_" + System.currentTimeMillis() + (video ? ".mp4" : ".jpg"));
             pendingCaptureIsVideo = video;
@@ -265,7 +331,7 @@ public class MainActivity extends AppCompatActivity {
         // return a content URI in the result data; copy that into our cache.
         if ((file == null || !file.exists() || file.length() == 0)
                 && data != null && data.getData() != null) {
-            String copied = copyUriToCache(data.getData());
+            String copied = copyUriToCache(data.getData(), CAPTURES_DIR);
             if (copied != null) file = new File(copied);
         }
         final File f = file;
@@ -316,14 +382,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /** Cache subdirectory holding camera captures; the only one serveCaptureFile exposes. */
+    private static final String CAPTURES_DIR = "captures";
+
+    private File capturesDir() {
+        return new File(getCacheDir(), CAPTURES_DIR);
+    }
+
     /**
      * Build a same-origin URL the webview can stream a capture from. Served by
-     * serveCaptureFile (via shouldInterceptRequest); the path is relative to the
-     * cache dir so both camera files (captures/) and copied content URIs
-     * (wails-picker/) resolve.
+     * serveCaptureFile (via shouldInterceptRequest); the path is relative to
+     * the captures/ directory (camera files and camera results copied from a
+     * content URI both land there).
      */
     private String captureStreamUrl(File file) {
-        String base = getCacheDir().getAbsolutePath() + File.separator;
+        String base = capturesDir().getAbsolutePath() + File.separator;
         String abs = file.getAbsolutePath();
         String rel = abs.startsWith(base) ? abs.substring(base.length()) : file.getName();
         return "/__capture__/" + Uri.encode(rel, "/");
@@ -336,10 +409,12 @@ public class MainActivity extends AppCompatActivity {
      */
     private WebResourceResponse serveCaptureFile(String relPath, WebResourceRequest request) {
         try {
-            File cache = getCacheDir();
-            File file = new File(cache, Uri.decode(relPath));
-            // Path-traversal guard: only ever serve files under the cache dir.
-            if (!file.getCanonicalPath().startsWith(cache.getCanonicalPath() + File.separator)
+            // Only camera captures are served: not the rest of the cache (e.g.
+            // documents copied from the file picker into wails-picker/).
+            File root = capturesDir();
+            File file = new File(root, Uri.decode(relPath));
+            // Path-traversal guard: only ever serve files under captures/.
+            if (!file.getCanonicalPath().startsWith(root.getCanonicalPath() + File.separator)
                     || !file.exists() || !file.isFile()) {
                 return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
                         new java.util.HashMap<>(), new java.io.ByteArrayInputStream(new byte[0]));
@@ -474,7 +549,7 @@ public class MainActivity extends AppCompatActivity {
         // Copy the documents off the main thread, then notify Go
         new Thread(() -> {
             for (Uri uri : uris) {
-                String path = copyUriToCache(uri);
+                String path = copyUriToCache(uri, "wails-picker");
                 if (path != null) {
                     bridge.filePickerResult(callbackID, path);
                 }
@@ -484,10 +559,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Copy a content URI into the app cache and return its filesystem path.
+     * Copy a content URI into a fresh directory under the given cache
+     * subdirectory and return its filesystem path.
      */
     @Nullable
-    private String copyUriToCache(Uri uri) {
+    private String copyUriToCache(Uri uri, String subdir) {
         String name = "document";
         try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
@@ -500,7 +576,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         try {
-            File dir = new File(getCacheDir(), "wails-picker/" + System.nanoTime());
+            File dir = new File(new File(getCacheDir(), subdir), String.valueOf(System.nanoTime()));
             if (!dir.mkdirs()) {
                 return null;
             }
@@ -752,6 +828,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        acquireMulticastLock();
         // Battery: only monitor system events while the app is visible.
         if (!systemReceiversRegistered) {
             registerSystemEventReceivers();
@@ -781,6 +858,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        releaseMulticastLock();
         if (systemReceiversRegistered) {
             unregisterSystemEventReceivers();
             systemReceiversRegistered = false;
@@ -798,9 +876,34 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wifi == null) {
+                    return;
+                }
+                multicastLock = wifi.createMulticastLock("croc-desktop-discovery");
+                multicastLock.setReferenceCounted(false);
+            }
+            if (!multicastLock.isHeld()) {
+                multicastLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "could not acquire multicast lock; LAN discovery may not work", e);
+        }
+    }
+
+    private void releaseMulticastLock() {
+        if (multicastLock != null && multicastLock.isHeld()) {
+            multicastLock.release();
+        }
+    }
+
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        releaseMulticastLock();
         unregisterSystemEventReceivers();
         if (bridge != null) {
             bridge.shutdown();

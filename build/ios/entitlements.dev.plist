@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Development entitlements: used for device builds signed with an
+         "Apple Development" / "iPhone Developer" identity (see
+         ENTITLEMENTS_FILE in build/ios/Taskfile.yml). Keep in sync with
+         entitlements.plist apart from get-task-allow. -->
+    <key>get-task-allow</key>
+    <true/>
+    <!-- LAN peer discovery; see entitlements.plist -->
+    <key>com.apple.developer.networking.multicast</key>
+    <true/>
+</dict>
+</plist>

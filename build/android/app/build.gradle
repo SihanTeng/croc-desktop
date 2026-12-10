@@ -2,6 +2,22 @@ plugins {
     id 'com.android.application'
 }
 
+// App version, passed by build/android/Taskfile.yml as -PappVersion=<VERSION>
+// (VERSION comes from build/config.yml info.version, or APP_VERSION in CI).
+// versionCode is derived as MAJOR*1000000 + MINOR*1000 + PATCH, so every
+// release must bump X.Y.Z (pre-release suffixes do not change the code).
+def appVersion = (project.findProperty('appVersion') ?: '0.0.0-dev').toString().replaceFirst(/^v/, '')
+def appVersionMatch = (appVersion =~ /^(\d+)\.(\d+)\.(\d+)/)
+if (!appVersionMatch.find()) {
+    throw new GradleException("appVersion '${appVersion}' is not X.Y.Z[-suffix]")
+}
+def (vMajor, vMinor, vPatch) = [1, 2, 3].collect { appVersionMatch.group(it).toInteger() }
+if (vMinor > 999 || vPatch > 999) {
+    throw new GradleException("appVersion '${appVersion}': minor and patch must be <= 999 for versionCode")
+}
+// Play requires versionCode >= 1; 0.0.x dev builds would otherwise map to 0.
+def appVersionCode = Math.max(1, vMajor * 1000000 + vMinor * 1000 + vPatch)
+
 android {
     namespace 'com.wails.app'
     compileSdk 35
@@ -16,8 +32,8 @@ android {
         applicationId "io.github.sihanteng.crocdesktop"
         minSdk 21
         targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersionCode
+        versionName appVersion
 
         // Configure supported ABIs
         ndk {
@@ -29,9 +45,9 @@ android {
     def hasKeystore = keystoreFile != null && !keystoreFile.trim().isEmpty()
 
     signingConfigs {
-        // A real keystore can be provided via environment variables; without
-        // one, release builds are signed with the debug keystore so they can
-        // be installed for testing (not suitable for Play Store uploads).
+        // Release builds are signed only with a real keystore supplied via
+        // environment variables; there is no fallback to the debug key (see
+        // the task-graph check below). Debug builds use the debug keystore.
         release {
             if (hasKeystore) {
                 storeFile file(keystoreFile)
@@ -46,7 +62,7 @@ android {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig hasKeystore ? signingConfigs.release : signingConfigs.debug
+            signingConfig hasKeystore ? signingConfigs.release : null
         }
         debug {
             debuggable true
@@ -91,4 +107,29 @@ dependencies {
     implementation 'com.google.android.material:material:1.11.0'
     implementation 'androidx.biometric:biometric:1.1.0'
     implementation 'androidx.security:security-crypto:1.1.0-alpha06'
+}
+
+// Refuse to produce a release APK/AAB without a real signing key. Checked when
+// the task graph is known, so debug builds (assembleDebug, installDebug, ...)
+// are unaffected and the failure happens before any work is done.
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { t ->
+        t.project == project && t.name ==~ /(assemble|bundle|package|sign|install)Release.*/
+    }
+    if (!wantsRelease) {
+        return
+    }
+    def missing = ['ANDROID_KEYSTORE_FILE', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD'].findAll {
+        def v = System.getenv(it)
+        v == null || v.trim().isEmpty()
+    }
+    if (!missing.isEmpty()) {
+        throw new GradleException(
+            "Release builds must be signed with a real keystore, but ${missing.join(', ')} " +
+            "${missing.size() == 1 ? 'is' : 'are'} not set. Release builds no longer fall back to the " +
+            "debug key. Set the variables, or build a debug APK instead (wails3 task android:run / android:assemble:apk).")
+    }
+    if (!file(System.getenv('ANDROID_KEYSTORE_FILE')).isFile()) {
+        throw new GradleException("ANDROID_KEYSTORE_FILE does not point to a file: ${System.getenv('ANDROID_KEYSTORE_FILE')}")
+    }
 }

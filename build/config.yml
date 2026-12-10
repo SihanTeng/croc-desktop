@@ -1,6 +1,13 @@
 # Wails v3 project configuration for croc-desktop.
-# When you update `info` or `fileAssociations`, run
-# `wails3 task common:update:build-assets` to update the assets.
+#
+# info.version is the single source of truth for the app version. Bump it
+# (and every derived build asset: Windows resources/MSI/NSIS/MSIX, Apple
+# plists) with `scripts/stamp-version.py X.Y.Z`; release CI does the same from
+# the git tag. Taskfiles read it for -X main.AppVersion, nfpm and Android.
+#
+# Do NOT run `wails3 task common:update:build-assets` to apply changes here:
+# it regenerates nfpm.yaml, the iOS plists/entitlements and other customised
+# assets from Wails templates. Edit those files directly instead.
 version: '3'
 
 info:
@@ -10,13 +17,13 @@ info:
   description: "GUI for croc — encrypted peer-to-peer file transfer"
   copyright: "© 2026 SihanTeng"
   comments: "croc-desktop"
-  version: "0.2.0"
+  version: "0.2.1"
 
 # iOS (used by wails3 task ios:* / ios:xcode)
 ios:
   bundleID: "io.github.sihanteng.croc-desktop"
   displayName: "croc-desktop"
-  version: "0.2.0"
+  version: "0.2.1"
   minIOSVersion: "15.0"
   company: "SihanTeng"
   comments: "croc mobile"

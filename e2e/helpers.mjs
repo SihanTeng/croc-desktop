@@ -3,7 +3,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export const APP_URL = process.env.E2E_APP_URL ?? "http://localhost:34115";
+// keep in sync with run.sh (deliberately not the Vite dev port 34115)
+export const APP_URL = process.env.E2E_APP_URL ?? "http://localhost:34125";
 
 // a valid 1x1 transparent PNG
 export const PIXEL_PNG = Buffer.from([

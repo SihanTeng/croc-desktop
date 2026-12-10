@@ -10,23 +10,20 @@ vars:
   #
   # Password is stored securely in system keychain. Run: wails3 setup signing
 
-  # Docker image for cross-compilation (used when building on non-Linux or no CC available)
-  CROSS_IMAGE: wails-cross
-  # App version: git tag is the single source of truth. CI sets APP_VERSION
-  # (release.yml); locally it falls back to the latest git tag.
-  GIT_VERSION:
-    sh: git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true
-  VERSION: '{{default "" .APP_VERSION | trimPrefix "v" | default .GIT_VERSION | default "0.0.0-dev"}}'
+  # VERSION (from build/config.yml / APP_VERSION) is defined in the root
+  # Taskfile.yml and shared by every platform.
 
 tasks:
   build:
     summary: Builds the application for Linux
+    # Linux builds need CGO (GTK/WebKit), so they run natively on a Linux host
+    # with a C compiler for the host architecture. The Wails Docker
+    # cross-compile path was removed: its Dockerfile is not part of this repo.
+    preconditions:
+      - sh: '{{if and (eq OS "linux") (eq .HAS_CC "true") (eq .TARGET_ARCH ARCH)}}true{{else}}false{{end}}'
+        msg: "Linux builds must run natively on Linux with gcc/clang for the target architecture ({{.TARGET_ARCH}}); cross-compiling is not supported."
     cmds:
-      # Linux requires CGO - use Docker when:
-      # 1. Cross-compiling from non-Linux, OR
-      # 2. No C compiler is available, OR
-      # 3. Target architecture differs from host architecture (cross-arch compilation)
-      - task: '{{if and (eq OS "linux") (eq .HAS_CC "true") (eq .TARGET_ARCH ARCH)}}build:native{{else}}build:docker{{end}}'
+      - task: build:native
         vars:
           ARCH: '{{.ARCH}}'
           DEV: '{{.DEV}}'
@@ -57,7 +54,6 @@ tasks:
           DEV:
             ref: .DEV
       - task: common:generate:icons
-      - task: generate:dotdesktop
     preconditions:
       - sh: '{{if eq .OBFUSCATED "true"}}command -v garble >/dev/null 2>&1{{else}}true{{end}}'
         msg: "garble is required for obfuscated builds. Install it with: go install mvdan.cc/garble@v0.16.0 (requires Go 1.24+). See https://github.com/burrowers/garble/releases for version/toolchain compatibility."
@@ -71,38 +67,6 @@ tasks:
       GOOS: linux
       CGO_ENABLED: 1
       GOARCH: '{{.ARCH | default ARCH}}'
-
-  build:docker:
-    summary: Builds for Linux using Docker (for non-Linux hosts or when no C compiler available)
-    internal: true
-    deps:
-      - task: common:build:frontend
-        vars:
-          OBFUSCATED:
-            ref: .OBFUSCATED
-      - task: common:generate:icons
-      - task: generate:dotdesktop
-    preconditions:
-      - sh: docker info > /dev/null 2>&1
-        msg: "Docker is required for cross-compilation to Linux. Please install Docker."
-      - sh: docker image inspect {{.CROSS_IMAGE}} > /dev/null 2>&1
-        msg: |
-          Docker image '{{.CROSS_IMAGE}}' not found.
-          Build it first: wails3 task setup:docker
-    cmds:
-      - docker run --rm -v "{{.ROOT_DIR}}:/app" {{.DOCKER_MOUNTS}} -e APP_NAME="{{.APP_NAME}}" {{if .EXTRA_TAGS}}-e EXTRA_TAGS="{{.EXTRA_TAGS}}"{{end}} {{if eq .OBFUSCATED "true"}}-e OBFUSCATED=true{{end}} {{if .GARBLE_ARGS}}-e GARBLE_ARGS="{{.GARBLE_ARGS}}"{{end}} "{{.CROSS_IMAGE}}" linux {{.DOCKER_ARCH}}
-      - cmd: docker run --rm -v "{{.ROOT_DIR}}:/app" alpine chown -R $(id -u):$(id -g) /app/bin
-        platforms: [linux, darwin]
-      - mkdir -p {{.BIN_DIR}}
-      - mv "bin/{{.APP_NAME}}-linux-{{.DOCKER_ARCH}}" "{{.OUTPUT}}"
-    vars:
-      DOCKER_ARCH: '{{.ARCH | default "amd64"}}'
-      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
-      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
-      # Generate Docker volume mounts: Go module cache + go.mod replace directives
-      # Uses wails3 tool docker-mounts for cross-platform compatibility (Windows/Linux/macOS)
-      DOCKER_MOUNTS:
-        sh: 'wails3 tool docker-mounts'
 
   package:
     summary: Packages the application for Linux
@@ -124,7 +88,7 @@ tasks:
     cmds:
       - mkdir -p {{.WORK_DIR}}
       - convert {{.ROOT_DIR}}/build/appicon.png -resize 512x512 {{.WORK_DIR}}/{{.APP_NAME}}.png
-      - APPIMAGE_WORKDIR={{.WORK_DIR}} {{.ROOT_DIR}}/packaging/linux/build-appimage.sh {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}} {{.WORK_DIR}}/{{.APP_NAME}}.png {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}-{{ARCH}}.AppImage
+      - APPIMAGE_WORKDIR={{.WORK_DIR}} {{.ROOT_DIR}}/build/linux/appimage/build-appimage.sh {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}} {{.WORK_DIR}}/{{.APP_NAME}}.png {{.ROOT_DIR}}/{{.BIN_DIR}}/{{.APP_NAME}}-{{ARCH}}.AppImage
     vars:
       WORK_DIR: '{{.ROOT_DIR}}/{{.BIN_DIR}}/appimage-work'
 
@@ -133,7 +97,6 @@ tasks:
     deps:
       - task: build
     cmds:
-      - task: generate:dotdesktop
       - task: generate:deb
 
   create:rpm:
@@ -141,7 +104,6 @@ tasks:
     deps:
       - task: build
     cmds:
-      - task: generate:dotdesktop
       - task: generate:rpm
 
   create:aur:
@@ -149,36 +111,31 @@ tasks:
     deps:
       - task: build
     cmds:
-      - task: generate:dotdesktop
       - task: generate:aur
 
   generate:deb:
     summary: Creates a deb package
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format deb -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+    env: &nfpm_env
+      # expanded by nfpm in nfpm.yaml
+      VERSION: '{{.VERSION}}'
+      GOARCH: '{{.ARCH | default ARCH}}'
 
   generate:rpm:
     summary: Creates a rpm package
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format rpm -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+    env: *nfpm_env
 
   generate:aur:
     summary: Creates a arch linux packager package
     cmds:
       - wails3 tool package -name "{{.APP_NAME}}" -format archlinux -config ./build/linux/nfpm/nfpm.yaml -out {{.ROOT_DIR}}/bin
+    env: *nfpm_env
 
-  generate:dotdesktop:
-    summary: Generates a `.desktop` file
-    dir: build
-    cmds:
-      - mkdir -p {{.ROOT_DIR}}/build/linux/appimage
-      - wails3 generate .desktop -name "{{.APP_NAME}}" -exec "{{.EXEC}}" -icon "{{.ICON}}" -outputfile "{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop" -categories "{{.CATEGORIES}}"
-    vars:
-      APP_NAME: '{{.APP_NAME}}'
-      EXEC: '{{.APP_NAME}}'
-      ICON: '{{.APP_NAME}}'
-      CATEGORIES: 'Development;'
-      OUTPUTFILE: '{{.ROOT_DIR}}/build/linux/{{.APP_NAME}}.desktop'
+  # build/linux/croc-desktop.desktop is a checked-in file shared by the
+  # AppImage, the nfpm packages and install.sh; it is no longer generated.
 
   run:
     cmds:

@@ -43,3 +43,17 @@ bin/*.apk
 
 # macOS Finder metadata
 .DS_Store
+
+# Build caches / tool state
+frontend/.vite/
+.hallmark/
+
+# Packaging outputs (Windows resources, installers, disk images)
+*.syso
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+dmg/
+*.wixobj
+*.wixpdb
+*.msi
+*.dmg
+*.AppImage

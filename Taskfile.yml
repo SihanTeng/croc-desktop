@@ -9,6 +9,15 @@ vars:
   # Default to gtk3 on Linux so builds work with webkit2gtk 4.1 (same as v2).
   # For native gtk4/webkitgtk 6: EXTRA_TAGS= (empty) or install gtk4 + webkitgtk6.
   EXTRA_TAGS: '{{.EXTRA_TAGS | default "gtk3"}}'
+  # App version, shared by every platform Taskfile (-X main.AppVersion, the
+  # macOS Info.plist, nfpm packages, Android versionName/versionCode).
+  # Single source of truth: build/config.yml info.version, which release CI
+  # stamps from the git tag (scripts/stamp-version.py). APP_VERSION (set by
+  # release.yml) takes precedence.
+  CONFIG_VERSION:
+    sh: |
+      sed -n 's/^  version: "\(.*\)"$/\1/p' build/config.yml | head -n 1
+  VERSION: '{{default "" .APP_VERSION | trimPrefix "v" | default .CONFIG_VERSION | default "0.0.0-dev"}}'
 
 includes:
   common: ./build/Taskfile.yml
